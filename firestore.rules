@@ -258,21 +258,16 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Legado não auditado: não expor localização aos clientes nem permitir
+    // autodeclaração de entregador, alteração de titularidade ou GPS pelo SDK.
     match /deliveries/{deliveryId} {
-      allow read: if isAuth() && (
-        resource.data.clientId == request.auth.uid ||
-        resource.data.driverId == request.auth.uid ||
-        resource.data.delivererId == request.auth.uid ||
-        isAdmin()
-      );
-      allow create: if isAuth() &&
-        request.resource.data.clientId == request.auth.uid;
-      allow update: if isAuth() && (
-        resource.data.clientId == request.auth.uid ||
-        resource.data.driverId == request.auth.uid ||
-        resource.data.delivererId == request.auth.uid ||
-        isAdmin()
-      );
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // Projeção futura e confiável; apenas Admin SDK/callable autorizado.
+    match /deliveryTracking/{orderId} {
+      allow read, write: if false;
     }
 
     match /appointments/{appointmentId} {

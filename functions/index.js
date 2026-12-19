@@ -187,6 +187,16 @@ exports.simulateMarketplaceFulfillment=functions.region(REGION).https.onCall(asy
   return marketCall(()=>require('./marketplaceFulfillment').service(withTransaction(db,tiaDb())).run(auth.uid,data));
 });
 
+// Leitura opcional, somente após habilitação explícita e fonte confiável.
+exports.getDeliveryTracking=functions.region(REGION).https.onCall(async(data,context)=>{
+  const auth=requireAuth(context);
+  if (!(marketplaceSimulationEnabled(process.env) ||
+      (realIntegrationsAllowed(process.env) && process.env.TRACKING_READ_ENABLED==='true')))
+    return {available:false,reason:'disabled'};
+  await enforceRateLimit(auth.uid,'deliveryTrackingRead',30,60*1000);
+  return marketCall(()=>require('./deliveryTracking').service(withTransaction(db,tiaDb())).read(auth.uid,data));
+});
+
 exports.transitionOrder = functions.region(REGION).https.onCall(async (data, context) => {
   const auth = requireAuth(context);
   const orderId = String(data?.orderId || '');

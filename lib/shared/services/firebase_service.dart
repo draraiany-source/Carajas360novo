@@ -947,8 +947,12 @@ class FS {
     return c.isValid ? c : null;
   }
 
+  @Deprecated('Use deliveryTracking com orderId autenticado.')
   static Stream<Map<String, dynamic>?> gpsStream(String id) =>
-      _db.collection(Col.deliveries).doc(id).snapshots().map((s) => s.data());
+      Stream.error(StateError('Rastreamento legado bloqueado; vincule o pedido autorizado.'));
+
+  static Future<Map<String, dynamic>> deliveryTracking(String orderId, {String? deliveryId}) =>
+      CloudFn.call('getDeliveryTracking', {'orderId': orderId, if (deliveryId != null) 'deliveryId': deliveryId});
 
   static Future<String> createAppointment(Map<String, dynamic> data) async {
     final doc = await _db.collection(Col.appointments).add({

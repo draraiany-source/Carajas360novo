@@ -120,6 +120,14 @@ async function run() {
   await expect('comprador não lê logística diretamente',request(base+fulfillmentDoc,'GET',client.token),false);
   await expect('lojista não modifica logística diretamente',write(fulfillmentDoc,{status:'completed'},company.token,true),false);
   await expect('terceiro não cria logística diretamente',write('marketplaceFulfillments/forged-'+suffix,{simulated:true,status:'completed'},other.token),false);
+  const legacyDelivery='deliveries/qa-'+suffix,trackingDoc='deliveryTracking/qa-'+suffix;
+  await expect('entrega legada fictícia preparada pelo backend',write(legacyDelivery,{clientId:client.id,driverId:provider.id,status:'in_transit'},'owner'));
+  await expect('cliente não lê posição legada diretamente',request(base+legacyDelivery,'GET',client.token),false);
+  await expect('prestador não altera posição legada diretamente',write(legacyDelivery,{lat:0,lng:0},provider.token,true),false);
+  await expect('cliente não cria entrega legada',write('deliveries/forged-'+suffix,{clientId:client.id,driverId:client.id},client.token),false);
+  await expect('projeção fictícia preparada pelo backend',write(trackingDoc,{clientId:client.id,providerId:provider.id,schemaVersion:1},'owner'));
+  await expect('prestador não lê projeção diretamente',request(base+trackingDoc,'GET',provider.token),false);
+  await expect('cliente não forja projeção diretamente',write(trackingDoc,{consent:true,lat:0,lng:0},client.token,true),false);
   await expect('comprador lê sua reserva',request(base+marketOrder,'GET',client.token));
   await expect('lojista lê reserva própria',request(base+marketOrder,'GET',company.token));
   await expect('outro lojista não lê reserva',request(base+marketOrder,'GET',other.token),false);
