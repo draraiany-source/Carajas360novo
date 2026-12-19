@@ -1,26 +1,27 @@
 /**
  * Carajás 360 — Cloud Functions (staging-safe)
  *
- * Pagamentos reais (Mercado Pago) só rodam se:
- *   PAYMENTS_ENABLED=true  E  MERCADOPAGO_ACCESS_TOKEN no env/Secret Manager.
+ * Pagamentos reais exigem projeto oficial, APP_ENV=prod, PAYMENTS_ENABLED=true
+ * e MERCADOPAGO_ACCESS_TOKEN no env/Secret Manager; emuladores nunca habilitam.
  * Por padrão o gateway real permanece DESLIGADO.
  */
 const functions = require('firebase-functions');
 const admin = require('firebase-admin');
 const axios = require('axios');
 const policy = require('./orderPolicy');
+const { realPaymentsEnabled, realIntegrationsAllowed } = require('./environmentPolicy');
 const tia = require('./ai/handlers');
 
 admin.initializeApp();
 const db = admin.firestore();
 
 const REGION = 'us-central1';
-const PAYMENTS_ENABLED = process.env.PAYMENTS_ENABLED === 'true';
+const PAYMENTS_ENABLED = realPaymentsEnabled(process.env);
 const ENFORCE_APP_CHECK = process.env.ENFORCE_APP_CHECK === 'true';
 const ALLOWED_PROFILE_TYPES = ['client', 'provider', 'deliverer', 'company'];
 
 function getMpToken() {
-  return process.env.MERCADOPAGO_ACCESS_TOKEN || '';
+  return PAYMENTS_ENABLED ? process.env.MERCADOPAGO_ACCESS_TOKEN || '' : '';
 }
 
 function httpsError(code, message) {
@@ -639,7 +640,7 @@ registerPlatform(exports, {
   notify,
   paymentsEnabled: () => PAYMENTS_ENABLED,
   gatewayConfigured: () => Boolean(getMpToken()),
-  whatsappConfigured: () => Boolean(process.env.WHATSAPP_TOKEN && process.env.WHATSAPP_PHONE_ID),
+  whatsappConfigured: () => realIntegrationsAllowed(process.env) && Boolean(process.env.WHATSAPP_TOKEN && process.env.WHATSAPP_PHONE_ID),
 });
 
 const { runReminders } = require('./agenda/reminders');
@@ -804,3 +805,4 @@ exports.generatePixHttp = functions.https.onRequest(gone);
 exports.checkPaymentHttp = functions.https.onRequest(gone);
 exports.processCardPaymentHttp = functions.https.onRequest(gone);
 exports.aiAssistantHttp = functions.https.onRequest(gone);
+

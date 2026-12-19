@@ -1,8 +1,8 @@
 {
   "project_info": {
     "project_number": "000000000000",
-    "project_id": "servicoconecta",
-    "storage_bucket": "servicoconecta.appspot.com"
+    "project_id": "demo-carajas360",
+    "storage_bucket": "demo-carajas360.appspot.com"
   },
   "client": [
     {

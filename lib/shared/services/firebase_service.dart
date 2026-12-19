@@ -2113,9 +2113,13 @@ class AiSvc {
 
 class PushSvc {
   static Future<void> init() async {
+    // FCM não tem emulador; Web ainda precisa de service worker e VAPID.
+    // A caixa de notificações Firestore permanece disponível.
+    if (kIsWeb || FirebaseBootstrap.shouldUseEmulator) return;
     try {
       await FirebaseMessaging.instance
-          .requestPermission(alert: true, badge: true, sound: true);
+          .requestPermission(alert: true, badge: true, sound: true)
+          .timeout(const Duration(seconds: 5));
     } catch (e) {
       debugPrint('FCM permission: $e');
     }
@@ -2124,7 +2128,7 @@ class PushSvc {
     // Sem google-services real / emulador, FCM pode falhar — nao derruba o app.
     if (!kIsWeb) {
       try {
-        await initLocalNotificationsPlugin((_, __) {});
+        await initLocalNotificationsPlugin((_, __) {}).timeout(const Duration(seconds: 5));
         FirebaseMessaging.onMessage.listen((msg) {
           if (msg.notification != null) {
             _show(msg.notification!.title ?? 'Carajás 360',
@@ -2138,9 +2142,13 @@ class PushSvc {
   }
 
   static Future<void> saveToken(String uid) async {
+    if (kIsWeb || FirebaseBootstrap.shouldUseEmulator || AuthService.uid != uid) return;
     try {
-      final t = await FirebaseMessaging.instance.getToken();
-      if (t != null) await FS.updateFcmToken(t);
+      final t = await FirebaseMessaging.instance.getToken()
+          .timeout(const Duration(seconds: 5));
+      if (t != null && AuthService.uid == uid) {
+        await FS.updateFcmToken(t).timeout(const Duration(seconds: 5));
+      }
     } catch (e) {
       debugPrint('FCM token: $e');
     }
@@ -2155,4 +2163,3 @@ class PushSvc {
     );
   }
 }
-

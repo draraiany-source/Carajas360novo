@@ -5,7 +5,7 @@
  * Recusa rodar se FIRESTORE_EMULATOR_HOST não estiver definido.
  */
 
-const admin = require('firebase-admin');
+const { assertSeedEnvironment } = require('../environmentPolicy');
 
 const DATASET = 'homologacao';
 
@@ -61,11 +61,10 @@ function docs() {
 }
 
 async function main() {
-  if (!process.env.FIRESTORE_EMULATOR_HOST) {
-    console.error('Recusado: defina FIRESTORE_EMULATOR_HOST. Esta semente não grava em produção.');
-    process.exit(1);
-  }
-  if (!admin.apps.length) admin.initializeApp({ projectId: process.env.GCLOUD_PROJECT || 'demo-carajas360' });
+  const projectId = assertSeedEnvironment(process.env);
+  const admin = require('firebase-admin');
+  if (admin.apps.length) throw new Error('Semente recusada: Firebase já inicializado.');
+  admin.initializeApp({ projectId });
   const db = admin.firestore();
   const batch = docs();
   for (const [path, data] of Object.entries(batch)) {
@@ -82,3 +81,4 @@ if (require.main === module) {
 }
 
 module.exports = { DATASET, docs };
+

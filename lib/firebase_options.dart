@@ -26,28 +26,28 @@ class DefaultFirebaseOptions {
 
   static const android = FirebaseOptions(
     apiKey: 'COLE_SUA_ANDROID_API_KEY',
-    appId: '1:NUMERO:android:HASH',
-    messagingSenderId: 'NUMERO',
-    projectId: 'servicoconecta',
-    storageBucket: 'servicoconecta.appspot.com',
+    appId: '1:000000000000:android:0000000000000000',
+    messagingSenderId: '000000000000',
+    projectId: 'demo-carajas360',
+    storageBucket: 'demo-carajas360.appspot.com',
   );
 
   static const ios = FirebaseOptions(
     apiKey: 'COLE_SUA_IOS_API_KEY',
-    appId: '1:NUMERO:ios:HASH',
-    messagingSenderId: 'NUMERO',
-    projectId: 'servicoconecta',
-    storageBucket: 'servicoconecta.appspot.com',
+    appId: '1:000000000000:ios:0000000000000000',
+    messagingSenderId: '000000000000',
+    projectId: 'demo-carajas360',
+    storageBucket: 'demo-carajas360.appspot.com',
     iosBundleId: 'br.com.servicoconecta',
   );
 
   static const web = FirebaseOptions(
     apiKey: 'COLE_SUA_WEB_API_KEY',
-    appId: '1:NUMERO:web:HASH',
-    messagingSenderId: 'NUMERO',
-    projectId: 'servicoconecta',
-    storageBucket: 'servicoconecta.appspot.com',
-    authDomain: 'servicoconecta.firebaseapp.com',
+    appId: '1:000000000000:web:0000000000000000',
+    messagingSenderId: '000000000000',
+    projectId: 'demo-carajas360',
+    storageBucket: 'demo-carajas360.appspot.com',
+    authDomain: 'demo-carajas360.firebaseapp.com',
     measurementId: 'G-XXXXXXXXXX',
   );
 }
