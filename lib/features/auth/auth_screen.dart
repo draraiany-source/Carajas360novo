@@ -504,9 +504,11 @@ class _LoginState extends State<LoginScreen>
                                   Tab(text: 'E-mail')
                                 ])),
                         const SizedBox(height: 22),
-                        SizedBox(
-                            height: _otpSent ? 280 : 230,
-                            child: TabBarView(controller: _tab, children: [
+                        // Conteúdo expande na rolagem externa, inclusive com
+                        // teclado, textos ampliados e telas pequenas.
+                        AnimatedBuilder(
+                            animation: _tab,
+                            builder: (context, _) => <Widget>[
                               Column(children: [
                                 if (!_otpSent) ...[
                                   const Align(
@@ -680,7 +682,7 @@ class _LoginState extends State<LoginScreen>
                                   child: const Text('Explorar sem entrar'),
                                 ),
                               ]),
-                            ])),
+                            ][_tab.index]),
                         const SizedBox(height: 16),
                         Row(children: [
                           const Expanded(child: Divider()),

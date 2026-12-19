@@ -14,6 +14,10 @@ Future<void> waitFor(WidgetTester tester, Finder finder) async {
   final until = DateTime.now().add(const Duration(seconds: 30));
   while (DateTime.now().isBefore(until)) {
     await tester.pump(const Duration(milliseconds: 200));
+    final error = tester.takeException();
+    if (error != null) {
+      fail('Erro Flutter ao aguardar $finder: $error');
+    }
     if (finder.evaluate().isNotEmpty) return;
   }
   fail('Elemento não apareceu: $finder');
