@@ -278,13 +278,15 @@ service cloud.firestore {
         isAdmin()
       );
       allow create: if isAuth() &&
-        request.resource.data.clientId == request.auth.uid;
+        request.resource.data.clientId == request.auth.uid &&
+        request.resource.data.status == 'requested' &&
+        !request.resource.data.keys().hasAny(['slotId', 'paymentStatus']);
       allow update: if isAuth() && (
         resource.data.clientId == request.auth.uid ||
         resource.data.providerId == request.auth.uid ||
         isAdmin()
-      ) && (isAdmin() || !request.resource.data.diff(resource.data).affectedKeys()
-        .hasAny(['clientId', 'providerId', 'price', 'total', 'paymentStatus']));
+      ) && !resource.data.keys().hasAny(['slotId']) && !request.resource.data.diff(resource.data).affectedKeys()
+        .hasAny(['clientId', 'providerId', 'price', 'total', 'paymentStatus', 'slotId', 'date', 'time', 'status']);
     }
 
     match /favorites/{favId} {
@@ -433,7 +435,8 @@ service cloud.firestore {
     }
 
     match /scheduleLocks/{id} {
-      allow read: if isAuth();
+      allow read: if isAuth() && (resource.data.clientId == uid() ||
+        resource.data.providerId == uid() || isAdmin());
       allow write: if false;
     }
 

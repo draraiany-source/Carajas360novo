@@ -101,7 +101,7 @@ async function canNotifyTarget(callerUid, targetUid) {
 }
 
 async function adjustWalletTx(tx, uid, type, amount, description, icon, extra) {
-  if (!uid || !(amount > 0)) {
+  if (!uid || !Number.isFinite(amount) || !(amount > 0)) {
     throw httpsError('invalid-argument', 'Parâmetros de carteira inválidos');
   }
   const walletRef = db.collection('wallets').doc(uid);
@@ -180,10 +180,14 @@ exports.transitionOrder = functions.region(REGION).https.onCall(async (data, con
     };
 
     if (action === 'accept') {
+      const providerSnap = await tx.get(db.collection('providers').doc(auth.uid));
+      if (!providerSnap.exists || providerSnap.data().verified !== true || providerSnap.data().active !== true) {
+        throw httpsError('permission-denied', 'Prestador não disponível ou não validado');
+      }
       updates.providerId = order.providerId || auth.uid;
       updates.acceptedAt = admin.firestore.FieldValue.serverTimestamp();
       const quoted = Number(data?.price);
-      if (!(Number(order.price) > 0) && quoted > 0) {
+      if (!(Number(order.price) > 0) && Number.isFinite(quoted) && quoted > 0) {
         updates.price = policy.round2(quoted);
       }
     }
@@ -217,6 +221,7 @@ exports.transitionOrder = functions.region(REGION).https.onCall(async (data, con
           throw httpsError('failed-precondition', 'Pagamento não confirmado');
         }
         const pay = paySnap.data();
+        if (pay.userId !== order.clientId || pay.purpose !== 'order') throw httpsError('failed-precondition', 'Pagamento de titularidade ou finalidade divergente');
         const decision = policy.canPayout({
           status: 'completed',
           paymentStatus,
@@ -310,6 +315,7 @@ exports.processPayout = functions.region(REGION).https.onCall(async (data, conte
     const paySnap = await tx.get(db.collection('payments').doc(String(paymentId)));
     if (!paySnap.exists) throw httpsError('failed-precondition', 'Pagamento não confirmado');
     const pay = paySnap.data();
+    if (pay.userId !== order.clientId || pay.purpose !== 'order') throw httpsError('failed-precondition', 'Pagamento de titularidade ou finalidade divergente');
     const decision = policy.canPayout({
       status: order.status,
       paymentStatus: order.paymentStatus || 'unpaid',
@@ -324,6 +330,10 @@ exports.processPayout = functions.region(REGION).https.onCall(async (data, conte
     if (!decision.ok) {
       throw httpsError('failed-precondition', 'Repasse recusado: ' + decision.reason);
     }
+    await adjustWalletTx(
+      tx, order.providerId, 'credit', decision.providerAmount,
+      'Pagamento por serviço concluído', '💰', { orderId },
+    );
     tx.update(orderRef, {
       payoutProcessed: true,
       payoutStatus: 'done',
@@ -332,10 +342,6 @@ exports.processPayout = functions.region(REGION).https.onCall(async (data, conte
       platformFee: decision.commission,
       providerAmount: decision.providerAmount,
     });
-    await adjustWalletTx(
-      tx, order.providerId, 'credit', decision.providerAmount,
-      'Pagamento por serviço concluído', '💰', { orderId },
-    );
     tx.set(db.collection('financialAudits').doc(), {
       orderId,
       userId: auth.uid,
@@ -365,11 +371,15 @@ exports.payOrderWithWallet = functions.region(REGION).https.onCall(async (data, 
     if (!snap.exists) throw httpsError('not-found', 'Pedido não encontrado');
     const order = snap.data();
     if (order.clientId !== auth.uid) throw httpsError('permission-denied', 'Só o cliente pode pagar');
+    if (!['accepted', 'inProgress'].includes(order.status)) {
+      throw httpsError('failed-precondition', 'Pedido ainda não está disponível para pagamento');
+    }
     if ((order.paymentStatus || 'unpaid') === 'paid') {
       return { ok: true, already: true, paymentStatus: 'paid' };
     }
+    if (order.paymentStatus === 'pending') throw httpsError('failed-precondition', 'Já existe cobrança em andamento');
     const amount = Number(order.price);
-    if (!(amount > 0)) throw httpsError('failed-precondition', 'Pedido sem preço definido');
+    if (!Number.isFinite(amount) || !(amount > 0)) throw httpsError('failed-precondition', 'Pedido sem preço definido');
     const paymentId = `wallet_${orderId}`;
     await adjustWalletTx(tx, auth.uid, 'debit', amount, `Pagamento pedido ${orderId}`, '👜', { orderId });
     tx.set(db.collection('payments').doc(paymentId), {
@@ -414,8 +424,10 @@ exports.generatePix = functions.region(REGION).https.onCall(async (data, context
     if (!orderSnap.exists) throw httpsError('not-found', 'Pedido não encontrado');
     const order = orderSnap.data();
     if (order.clientId !== auth.uid) throw httpsError('permission-denied', 'Pedido de outro usuário');
+    if (!['accepted','inProgress'].includes(order.status) || ['paid','pending'].includes(order.paymentStatus))
+      throw httpsError('failed-precondition', 'Pedido não disponível ou já possui cobrança');
     amount = Number(order.price);
-    if (!(amount > 0)) throw httpsError('failed-precondition', 'Pedido sem preço definido');
+    if (!Number.isFinite(amount) || !(amount > 0)) throw httpsError('failed-precondition', 'Pedido sem preço definido');
     description = description || order.title || 'Pedido Carajás 360';
   } else {
     amount = Number(data?.amount);
@@ -500,6 +512,23 @@ exports.checkPayment = functions.region(REGION).https.onCall(async (data, contex
     if (!snap.exists) return;
     const p = snap.data();
     if (status === 'approved' && p.status !== 'approved') {
+      if (!Number.isFinite(Number(response.data.transaction_amount)) || !Number.isFinite(Number(p.amount)) || Number(p.amount) <= 0 ||
+          Math.abs(Number(response.data.transaction_amount) - Number(p.amount)) > 0.009) {
+        throw httpsError('failed-precondition', 'Valor confirmado pelo gateway diverge do registro');
+      }
+      if (p.orderId) {
+        const orderSnap = await tx.get(db.collection('orders').doc(p.orderId));
+        if (!orderSnap.exists || orderSnap.data().clientId !== p.userId ||
+            orderSnap.data().transactionId !== String(id) ||
+            orderSnap.data().paymentStatus === 'paid' ||
+            !Number.isFinite(Number(orderSnap.data().price)) ||
+            Math.abs(Number(orderSnap.data().price) - Number(p.amount)) > 0.009) {
+          throw httpsError('failed-precondition', 'Pagamento não corresponde à cobrança atual do pedido');
+        }
+      }
+      if (p.purpose === 'wallet_recharge' && p.userId && !p.walletCredited) {
+        await adjustWalletTx(tx, p.userId, 'credit', Number(p.amount), 'Recarga via PIX', '⚡', { paymentId: id });
+      }
       tx.update(payRef, {
         status: 'approved',
         paidAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -512,7 +541,6 @@ exports.checkPayment = functions.region(REGION).https.onCall(async (data, contex
         });
       }
       if (p.purpose === 'wallet_recharge' && p.userId && !p.walletCredited) {
-        await adjustWalletTx(tx, p.userId, 'credit', Number(p.amount), 'Recarga via PIX', '⚡', { paymentId: id });
         tx.update(payRef, { walletCredited: true });
       }
     } else if (status && status !== p.status) {
@@ -537,8 +565,10 @@ exports.processCardPayment = functions.region(REGION).https.onCall(async (data, 
   if (!orderSnap.exists) throw httpsError('not-found', 'Pedido não encontrado');
   const order = orderSnap.data();
   if (order.clientId !== auth.uid) throw httpsError('permission-denied', 'Pedido de outro usuário');
+  if (!['accepted','inProgress'].includes(order.status) || ['paid','pending'].includes(order.paymentStatus))
+    throw httpsError('failed-precondition', 'Pedido não disponível ou já possui cobrança');
   const amount = Number(order.price);
-  if (!(amount > 0)) throw httpsError('failed-precondition', 'Pedido sem preço definido');
+  if (!Number.isFinite(amount) || !(amount > 0)) throw httpsError('failed-precondition', 'Pedido sem preço definido');
 
   const platformFee = policy.round2(amount * policy.COMMISSION_RATE);
   const netAmount = policy.round2(amount - platformFee);

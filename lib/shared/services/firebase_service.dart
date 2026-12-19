@@ -954,7 +954,7 @@ class FS {
     final doc = await _db.collection(Col.appointments).add({
       ...data,
       'clientId': _uid,
-      'status': data['status'] == 'requested' ? 'requested' : 'scheduled',
+      'status': 'requested',
       'createdAt': FieldValue.serverTimestamp()
     });
     return doc.id;
@@ -972,8 +972,13 @@ class FS {
         .map((s) => s.docs.map((d) => {'id': d.id, ...d.data()}).toList());
   }
 
-  static Future<void> cancelAppointment(String id) =>
-      _db.collection(Col.appointments).doc(id).update({'status': 'cancelled'});
+  static Future<void> cancelAppointment(String id) async {
+    final result = await CloudFn.call('cancelarAgendamento',
+        {'appointmentId': id, 'confirmed': true});
+    if (result['ok'] != true) {
+      throw CloudCallException(result['message']?.toString() ?? 'Não foi possível cancelar');
+    }
+  }
 
   static Future<String> createCartOrder(Map<String, dynamic> data) async {
     final doc = await _db.collection(Col.orders).add({

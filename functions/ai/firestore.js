@@ -32,6 +32,7 @@ function adminDb(firestore) {
 
 function memoryDb(seed = {}) {
   const docs = new Map(Object.entries(seed).map(([k, v]) => [k, clone(v)]));
+  let transactionTail = Promise.resolve();
   function rows(col) {
     const out = [];
     for (const [path, data] of docs) {
@@ -60,16 +61,28 @@ function memoryDb(seed = {}) {
       return rows(col).filter((d) => !pred || pred(d.data));
     },
     async runTransaction(fn) {
-      const tx = {
-        async get(path) {
-          return docs.has(path) ? clone(docs.get(path)) : null;
-        },
-        set(path, data, opts = {}) {
-          const prev = docs.get(path) || {};
-          docs.set(path, opts.merge ? { ...prev, ...clone(data) } : clone(data));
-        },
-      };
-      return fn(tx);
+      // Serial, rollback-capable fixture; Firestore uses optimistic retries in production.
+      const task = transactionTail.then(async () => {
+        const staged = new Map([...docs].map(([k,v]) => [k,clone(v)]));
+        let wrote = false;
+        const tx = {
+          async get(path) {
+            if (wrote) throw new Error('transaction read after write');
+            return staged.has(path) ? clone(staged.get(path)) : null;
+          },
+          set(path, data, opts = {}) {
+            wrote = true;
+            const prev = staged.get(path) || {};
+            staged.set(path, opts.merge ? { ...prev, ...clone(data) } : clone(data));
+          },
+        };
+        const result = await fn(tx);
+        docs.clear();
+        for (const [k,v] of staged) docs.set(k,v);
+        return result;
+      });
+      transactionTail = task.catch(() => {});
+      return task;
     },
     dump() {
       return Object.fromEntries([...docs.entries()].map(([k, v]) => [k, clone(v)]));
@@ -82,3 +95,4 @@ function clone(value) {
 }
 
 module.exports = { adminDb, memoryDb };
+

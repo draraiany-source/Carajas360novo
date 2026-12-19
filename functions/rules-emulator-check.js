@@ -111,7 +111,7 @@ async function run() {
   await expect('terceiro não lê pedido',request(base+order,'GET',other.token),false);
   await expect('cliente cria agendamento',write(appt,{clientId:client.id,providerId:provider.id,status:'requested'},client.token));
   await expect('cliente não transfere agendamento',write(appt,{providerId:other.id},client.token,true),false);
-  await expect('cliente cancela agendamento',write(appt,{status:'cancelled'},client.token,true));
+  await expect('cliente não cancela diretamente; callable obrigatório',write(appt,{status:'cancelled'},client.token,true),false);
   await expect('pedido concluído fictício via seed admin',write(order,{status:'completed'},'owner',true));
   await expect('cliente não avalia prestador errado',write(review,{orderId:'o-'+suffix,clientId:client.id,providerId:other.id,stars:5},client.token),false);
   await expect('cliente avalia prestador correto',write(review,{orderId:'o-'+suffix,clientId:client.id,providerId:provider.id,stars:5},client.token));

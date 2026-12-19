@@ -44,7 +44,7 @@ function actorMayPerform(action, uid, clientId, providerId) {
   const isProvider = Boolean(providerId) && uid === providerId;
   switch (action) {
     case 'accept':
-      return !providerId || uid === providerId;
+      return !isClient && (!providerId || uid === providerId);
     case 'start':
     case 'decline':
       return isProvider;
@@ -76,15 +76,15 @@ function canPayout({
 }) {
   if (payoutProcessed) return { ok: false, reason: 'already_processed' };
   if (status !== 'completed') return { ok: false, reason: 'order_not_completed' };
-  const paid = paymentStatus === 'paid' || gatewayStatus === 'approved';
+  const paid = paymentStatus === 'paid' && gatewayStatus === 'approved';
   if (!paid) return { ok: false, reason: 'payment_not_confirmed' };
   if (!providerId) return { ok: false, reason: 'missing_provider' };
   const gross = Number(price);
-  if (!(gross > 0)) return { ok: false, reason: 'invalid_price' };
-  if (paymentOrderId && paymentOrderId !== orderId) {
+  if (!Number.isFinite(gross) || !(gross > 0)) return { ok: false, reason: 'invalid_price' };
+  if (!orderId || paymentOrderId !== orderId) {
     return { ok: false, reason: 'payment_order_mismatch' };
   }
-  if (paidAmount != null && Math.abs(Number(paidAmount) - gross) > 0.009) {
+  if (paidAmount == null || !Number.isFinite(Number(paidAmount)) || Math.abs(Number(paidAmount) - gross) > 0.009) {
     return { ok: false, reason: 'amount_mismatch' };
   }
   const commission = round2(gross * COMMISSION_RATE);
@@ -104,3 +104,4 @@ module.exports = {
   completeBlockReason,
   canPayout,
 };
+
