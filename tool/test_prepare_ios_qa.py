@@ -4,7 +4,7 @@ import shutil
 import tempfile
 import unittest
 
-from prepare_ios_qa import prepare, QA, OFFICIAL, PERMISSIONS
+from prepare_ios_qa import prepare, QA, OFFICIAL, PERMISSIONS, NATIVE_FILES
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -14,12 +14,21 @@ class PrepareIOSQA(unittest.TestCase):
         self.base = pathlib.Path(self.tmp.name)
         self.app = self.base / 'app'
         self.app.mkdir()
-        shutil.copytree(ROOT / 'ios', self.app / 'ios')
+        for name in NATIVE_FILES:
+            dest = self.app / 'ios' / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if name in {'Runner/Info.plist', 'Runner/GoogleService-Info.plist'}:
+                shutil.copyfile(ROOT / 'ios' / name, dest)
+            else:
+                dest.write_bytes(('fixture:' + name).encode())
         (self.app / 'lib').mkdir()
         shutil.copyfile(ROOT / 'lib/firebase_options.dart', self.app / 'lib/firebase_options.dart')
         self.template = self.base / 'template'
         runner = self.template / 'ios/Runner'
         runner.mkdir(parents=True)
+        (runner / 'Assets.xcassets/AppIcon.appiconset').mkdir(parents=True)
+        (runner / 'Assets.xcassets/AppIcon.appiconset/placeholder.png').write_bytes(b'placeholder')
+        (runner / 'Base.lproj').mkdir()
         project = self.template / 'ios/Runner.xcodeproj'
         project.mkdir()
         (project / 'project.pbxproj').write_text('PRODUCT_BUNDLE_IDENTIFIER = '+OFFICIAL+';')
@@ -43,6 +52,12 @@ class PrepareIOSQA(unittest.TestCase):
                          'PRODUCT_BUNDLE_IDENTIFIER = '+QA+';')
         self.assertIn("iosBundleId: '"+QA+"'", (self.app / 'lib/firebase_options.dart').read_text())
         self.assertEqual((ROOT / 'ios/Runner/Info.plist').read_bytes(), self.old)
+        for name in NATIVE_FILES:
+            self.assertTrue((self.app / 'ios-original-qa' / name).is_file())
+            if 'Assets.xcassets/' in name or name.endswith('LaunchScreen.storyboard'):
+                self.assertEqual((self.app / 'ios' / name).read_bytes(),
+                                 (self.app / 'ios-original-qa' / name).read_bytes())
+        self.assertFalse((self.app / 'ios/Runner/Assets.xcassets/AppIcon.appiconset/placeholder.png').exists())
 
     def test_refuses_official_firebase(self):
         p = self.app / 'ios/Runner/GoogleService-Info.plist'
