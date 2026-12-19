@@ -1,0 +1,41 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase, main, mock
+
+from verify_android_apk import check_manifest, locate_apkanalyzer
+
+GOOD = """<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+  package="br.com.servicoconecta.qa" android:versionName="1.0.0-qa">
+  <application android:label="Carajás 360 QA" android:debuggable="true"
+       android:usesCleartextTraffic="false" android:networkSecurityConfig="@xml/network_security_config_qa"/>
+</manifest>"""
+
+class ApkTest(TestCase):
+    def test_valid(self):
+        self.assertEqual(len(check_manifest(GOOD)), 6)
+    def test_rejects_official_id(self):
+        with self.assertRaises(ValueError):
+            check_manifest(GOOD.replace("br.com.servicoconecta.qa", "br.com.servicoconecta"))
+    def test_rejects_release(self):
+        with self.assertRaises(ValueError):
+            check_manifest(GOOD.replace('android:debuggable="true"', 'android:debuggable="false"'))
+    def test_rejects_global_http(self):
+        with self.assertRaises(ValueError):
+            check_manifest(GOOD.replace('android:usesCleartextTraffic="false"', 'android:usesCleartextTraffic="true"'))
+    def test_rejects_missing_network_policy(self):
+        with self.assertRaises(ValueError):
+            check_manifest(GOOD.replace('android:networkSecurityConfig="@xml/network_security_config_qa"', ''))
+    def test_locates_outside_path(self):
+        with TemporaryDirectory() as tmp, mock.patch("shutil.which", return_value=None), mock.patch.dict("os.environ", {"ANDROID_HOME": tmp}, clear=True):
+            p = Path(tmp) / "cmdline-tools/21.0/bin/apkanalyzer"
+            p.parent.mkdir(parents=True)
+            p.touch()
+            p.chmod(0o755)
+            self.assertEqual(locate_apkanalyzer(), str(p))
+    def test_rejects_missing_sdk(self):
+        with mock.patch("shutil.which", return_value=None), mock.patch.dict("os.environ", {}, clear=True):
+            with self.assertRaises(RuntimeError):
+                locate_apkanalyzer()
+
+if __name__ == "__main__":
+    main()

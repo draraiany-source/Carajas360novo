@@ -31,3 +31,11 @@ assert d['CFBundleDisplayName']=='Carajás 360 QA'
 assert not d.get('NSAppTransportSecurity', {}).get('NSAllowsArbitraryLoads', False)
 print('PASS: build iOS simulador QA com ID separado, sem liberar tráfego arbitrário.')
 PY2
+
+# Ensaio de instalação/abertura do bundle recém-compilado. Nenhuma conta real.
+if [[ -x /usr/libexec/java_home ]]; then
+  JAVA_HOME="$(/usr/libexec/java_home -v 21)" || { echo "BLOCKED: Java 21 ausente"; exit 2; }
+  export JAVA_HOME
+  export PATH="$JAVA_HOME/bin:$PATH"
+fi
+npx --yes --package firebase-tools@14.22.0 firebase emulators:exec --only auth,firestore --project demo-carajas360 'bash tool/smoke_ios_launch.sh'

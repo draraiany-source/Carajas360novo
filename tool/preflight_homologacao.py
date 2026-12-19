@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ANDROID = '{http://schemas.android.com/apk/res/android}'
 
-def audit(root, paths):
+def audit(root, paths, android_web_only=False):
     results = []
     def check(label, condition):
         results.append((label, bool(condition)))
@@ -44,13 +44,15 @@ def audit(root, paths):
     check('HTTP debug limitado a loopback/emulador',config.find('base-config').get('cleartextTrafficPermitted') == 'false' and len(domain_configs)==1 and domain_configs[0].get('cleartextTrafficPermitted')=='true' and {d.text for d in config.findall('.//domain')}=={'10.0.2.2','127.0.0.1','localhost'} and all(d.get('includeSubdomains')=='false' for d in config.findall('.//domain')))
     qa = json.loads(read('android/app/src/debug/google-services.json'))
     check('Firebase Android debug demo exclusivo', qa['project_info']['project_id']=='demo-carajas360' and bool(qa['client']) and all(c['client_info']['android_client_info']['package_name']=='br.com.servicoconecta.qa' and bool(c['api_key']) and all(k['current_key'].startswith('demo-') or 'COLE_SUA' in k['current_key'] for k in c['api_key']) for c in qa['client']))
-    check('iOS identificador preservado', plistlib.loads((root/'ios/Runner/Info.plist').read_bytes())['CFBundleIdentifier']=='br.com.servicoconecta')
-    check('iOS projeto Xcode presente', 'ios/Runner.xcodeproj/project.pbxproj' in paths)
+    if not android_web_only:
+        check('iOS identificador preservado', plistlib.loads((root/'ios/Runner/Info.plist').read_bytes())['CFBundleIdentifier']=='br.com.servicoconecta')
+        check('iOS projeto Xcode presente', 'ios/Runner.xcodeproj/project.pbxproj' in paths)
     return results
 
 def main():
     p=argparse.ArgumentParser()
     p.add_argument('--tree-json', type=pathlib.Path, help='Inventário Git de uma revisão (para auditoria sem checkout completo).')
+    p.add_argument('--android-web-only', action='store_true', help='Escopo Linux; iOS exige CI macOS separado.')
     args=p.parse_args()
     if args.tree_json:
         paths={x['path'] for x in json.loads(args.tree_json.read_text())['tree'] if x['type']=='blob'}
@@ -59,8 +61,9 @@ def main():
             if (ROOT/path).is_file():paths.add(path)
     else:
         paths={str(x.relative_to(ROOT)) for x in ROOT.rglob('*') if x.is_file()}
-    results=audit(ROOT,paths)
+    results=audit(ROOT,paths,args.android_web_only)
     for label,ok in results:print(('PASS' if ok else 'BLOCKED')+' '+label)
+    if args.android_web_only: print("INFO: escopo Android/web; resultado não inclui projeto iOS.")
     passed=sum(ok for _,ok in results)
     print(f'{passed}/{len(results)} verificações estáticas; não é build nem homologação.')
     return 0 if passed==len(results) else 1
