@@ -491,6 +491,9 @@ class FS {
     List<String> certificates = const [],
     List<String> serviceAreas = const [],
   }) async {
+    if (documentUrl != null || selfieUrl != null || certificates.isNotEmpty) {
+      throw StateError('Use o envio privado de documentos.');
+    }
     await _db.collection(Col.providers).doc(userId).set({
       'userId': userId,
       'name': name,
@@ -499,9 +502,6 @@ class FS {
       'modalities': modalities,
       'minPrice': minPrice,
       'photoUrl': photoUrl,
-      'documentUrl': documentUrl,
-      'selfieUrl': selfieUrl,
-      'certificates': certificates,
       'serviceAreas': serviceAreas,
       'rating': 0.0,
       'totalReviews': 0,
@@ -511,28 +511,52 @@ class FS {
     }, SetOptions(merge: true));
   }
 
-  static Future<void> approveProvider(String id) => _db
-      .collection(Col.providers)
-      .doc(id)
-      .update({'verified': true, 'active': true});
-
-  // Atualiza os documentos de validação enviados no onboarding do
-  // prestador (foto, RG/CNH, selfie, certificados, áreas atendidas).
-  static Future<void> updateProviderDocuments({
+  static Future<void> submitProviderDocuments({
+    required Uint8List document,
+    required Uint8List selfie,
     String? photoUrl,
-    String? documentUrl,
-    String? selfieUrl,
     List<String> certificates = const [],
     List<String> serviceAreas = const [],
   }) async {
-    if (_uid == null) return;
-    await _db.collection(Col.providers).doc(_uid).set({
-      if (photoUrl != null) 'photoUrl': photoUrl,
-      if (documentUrl != null) 'documentUrl': documentUrl,
-      if (selfieUrl != null) 'selfieUrl': selfieUrl,
-      if (certificates.isNotEmpty) 'certificates': certificates,
-      if (serviceAreas.isNotEmpty) 'serviceAreas': serviceAreas,
-    }, SetOptions(merge: true));
+    if (_uid == null) throw StateError('Login obrigatório.');
+    if (photoUrl != null || serviceAreas.isNotEmpty) {
+      await _db.collection(Col.providers).doc(_uid).update({
+        if (photoUrl != null) 'photoUrl': photoUrl,
+        if (serviceAreas.isNotEmpty) 'serviceAreas': serviceAreas,
+      });
+    }
+    await CloudFn.call('submitProviderDocuments', {
+      'documentBase64': base64Encode(document),
+      'selfieBase64': base64Encode(selfie),
+      'certificates': certificates,
+    });
+  }
+
+  static Future<Map<String, dynamic>?> providerDocuments(String providerId) async {
+    final snap = await _db.collection('providerDocuments').doc(providerId).get();
+    return snap.data();
+  }
+
+  static Future<Uint8List> readProviderDocument(
+      String providerId, String submissionId, String kind, String path) async {
+    if (!['document', 'selfie'].contains(kind) ||
+        !['jpg', 'png', 'webp'].any((ext) =>
+            path == 'provider-private/$providerId/$submissionId/$kind.$ext')) {
+      throw StateError('Arquivo inválido.');
+    }
+    final data = await FirebaseStorage.instance.ref(path).getData(2500000);
+    if (data == null || data.isEmpty) throw StateError('Arquivo indisponível.');
+    return data;
+  }
+
+  static Future<void> reviewProviderDocuments(String providerId,
+      String submissionId, String decision, {String reason = ''}) async {
+    await CloudFn.call('reviewProviderDocuments', {
+      'providerId': providerId,
+      'submissionId': submissionId,
+      'decision': decision,
+      'reason': reason,
+    });
   }
 
   static Future<String> createOrder(Map<String, dynamic> data) async {
@@ -735,6 +759,7 @@ class FS {
       Uint8List bytes, String fileName, String kind) async {
     if (_uid == null) return null;
     try {
+      if (kind != 'photo') throw StateError('Envie documentos pelo fluxo privado.');
       final ext = _extOf(fileName);
       final ref = FirebaseStorage.instance.ref().child(
           'providers/$_uid/$kind/${DateTime.now().millisecondsSinceEpoch}.$ext');

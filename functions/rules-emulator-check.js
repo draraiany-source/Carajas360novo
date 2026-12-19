@@ -77,7 +77,16 @@ async function run() {
   await expect('prestador não forja avaliação',write(profile,{userId:provider.id,rating:5},provider.token),false);
   await expect('prestador cria perfil pendente',write(profile,{userId:provider.id,verified:false,active:false,rating:0,totalReviews:0},provider.token));
   await expect('prestador não aprova cadastro',write(profile,{verified:true,active:true},provider.token,true),false);
-  await expect('admin aprova cadastro',write(profile,{verified:true,active:true},admin.token,true));
+  await expect('admin não aprova direto pelo Firestore',write(profile,{verified:true,active:true},admin.token,true),false);
+  await expect('prestador não publica link de identidade',write(profile,{documentUrl:'https://example.test/fake'},provider.token,true),false);
+  const privateDoc='providerDocuments/'+provider.id;
+  await expect('prestador não forja envio privado',write(privateDoc,{status:'approved',userId:provider.id},provider.token),false);
+  await expect('admin não forja envio privado',write(privateDoc,{status:'approved',userId:provider.id},admin.token),false);
+  await expect('envio fictício preparado em emulador',write(privateDoc,{status:'pending',userId:provider.id},'owner'));
+  await expect('prestador lê seu envio privado',request(base+privateDoc,'GET',provider.token));
+  await expect('admin lê envio privado',request(base+privateDoc,'GET',admin.token));
+  await expect('cliente não lê envio privado',request(base+privateDoc,'GET',client.token),false);
+  await expect('anônimo não lê envio privado',request(base+privateDoc,'GET',null),false);
   await expect('empresa cria cadastro',write(co,{ownerId:company.id,verified:false,plan:'free'},company.token));
   await expect('outra empresa fictícia criada',write(co2,{ownerId:other.id,verified:false},other.token));
   await expect('empresa cria contrato próprio',write(ct,{companyId:'co-'+suffix,title:'Contrato QA'},company.token));

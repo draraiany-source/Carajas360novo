@@ -732,6 +732,30 @@ exports.switchProfileType = functions.region(REGION).https.onCall(async (data, c
   return { ok: true, type: next };
 });
 
+// Documentos de identidade enviados por callable autenticada. Nunca gerar URL bearer.
+const { createProviderDocuments, DocumentError } = require('./providerDocuments');
+function providerDocs() {
+  return createProviderDocuments({db,bucket:admin.storage().bucket(),now:()=>admin.firestore.FieldValue.serverTimestamp()});
+}
+async function documentOperation(action) {
+  try { return await action(); }
+  catch(e) {
+    if(e instanceof DocumentError) throw httpsError(e.code,e.message);
+    throw httpsError('internal','Não foi possível concluir a operação documental.');
+  }
+}
+exports.submitProviderDocuments = functions.region(REGION).runWith({timeoutSeconds:120,memory:'512MB'})
+  .https.onCall(async(data,context)=>{
+    const auth=requireAuth(context);
+    await enforceRateLimit(auth.uid,'providerDocs',4,60*60*1000);
+    return documentOperation(()=>providerDocs().submit(auth.uid,data));
+  });
+exports.reviewProviderDocuments = functions.region(REGION).https.onCall(async(data,context)=>{
+  const auth=requireAuth(context);
+  const authorized=await isAdmin(auth);
+  return documentOperation(()=>providerDocs().review(auth.uid,authorized,data));
+});
+
 exports.sendPushNotification = functions.firestore
   .document('notifications/{notifId}')
   .onCreate(async (snap) => {

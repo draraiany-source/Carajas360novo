@@ -59,8 +59,12 @@ service cloud.firestore {
         request.resource.data.get('plan', 'free') == 'free' &&
         request.resource.data.get('rating', 0) == 0 &&
         request.resource.data.get('totalReviews', 0) == 0 &&
-        request.resource.data.get('userId', providerId) == uid();
-      allow update: if isAdmin() || (
+        request.resource.data.get('userId', providerId) == uid() &&
+        !request.resource.data.keys().hasAny(['documentUrl', 'selfieUrl', 'documents', 'certificates']);
+      // Documentos e aprovação de identidade somente por callable Admin SDK.
+      allow update: if !request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny(['documentUrl', 'selfieUrl', 'documents', 'certificates', 'verified']) && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['active']) ||
+          request.resource.data.active == false || resource.data.verified == true) && (isAdmin() || (
         isOwner(providerId) &&
         !request.resource.data.diff(resource.data).affectedKeys()
           .hasAny(['verified', 'plan', 'status', 'rating', 'totalReviews', 'userId', 'registrationVerified']) &&
@@ -68,8 +72,17 @@ service cloud.firestore {
           !request.resource.data.diff(resource.data).affectedKeys().hasAny(['active']) ||
           resource.data.verified == true
         )
-      );
+      ));
       allow delete: if isAdmin();
+    }
+
+    match /providerDocuments/{providerId} {
+      allow read: if isOwner(providerId) || isAdmin();
+      allow write: if false;
+      match /submissions/{submissionId} {
+        allow read: if isOwner(providerId) || isAdmin();
+        allow write: if false;
+      }
     }
 
     match /companies/{companyId} {
