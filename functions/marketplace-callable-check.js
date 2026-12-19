@@ -124,6 +124,31 @@ async function journey(){
   assert.equal((await doc('products/'+productId)).stock.integerValue,'2');pass('cancelamento devolve estoque');
   await call('transitionOrder',buyer,{orderId,action:'cancel'});
   assert.equal((await doc('products/'+productId)).stock.integerValue,'2');pass('cancelamento repetido não duplica estoque');
+  // O agendamento usa o mesmo serviço; exercita a transação diretamente
+  // no Firestore demo, sem disparar o agendamento ou criar função pública.
+  const expiredOrder=await call('createMarketplaceOrder',buyer,{...orderInput,requestKey:'expiry-'+suffix});
+  const expiryId=expiredOrder.orderId;
+  const oldTime=new Date(Date.now()-8*86400000).toISOString();
+  ok(await request(DB+'orders/'+expiryId+'?updateMask.fieldPaths=createdAt','PATCH','owner',
+    {fields:{createdAt:{timestampValue:oldTime}}}),'Fixture ordem antiga');
+  const {initializeApp,deleteApp}=require('firebase-admin/app');
+  const {getFirestore,FieldValue}=require('firebase-admin/firestore');
+  const {adminDb}=require('./ai/firestore');
+  const {withTransaction}=require('./platform/registry');
+  const adminApp=initializeApp({projectId:PROJECT},'qa-expiry');
+  try{
+    const firestore=getFirestore(adminApp);
+    const expire=require('./orderExpiry').service(withTransaction(firestore,adminDb(firestore)),()=>FieldValue.serverTimestamp());
+    const cutoff=Date.now()-7*86400000;
+    const outcomes=await Promise.all([expire(expiryId,cutoff),expire(expiryId,cutoff)]);
+    assert.equal(outcomes.filter(x=>x.expired).length,1);
+    assert.equal((await doc('products/'+productId)).stock.integerValue,'2');
+    const expired=await doc('orders/'+expiryId);
+    assert.equal(expired.status.stringValue,'cancelled');
+    assert.equal(expired.inventoryStatus.stringValue,'released');
+    assert.ok(expired.cancelledAt.timestampValue);
+    pass('expiração automática concorrente restaura estoque uma vez no Firestore demo');
+  }finally{await deleteApp(adminApp);}
   console.log('CONCLUÍDO: '+count+' verificações contra Auth, Firestore e Functions emulados.');
 }
 module.exports={safety};

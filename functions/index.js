@@ -913,18 +913,21 @@ exports.cleanupOldOrders = functions.pubsub.schedule('every 24 hours').onRun(asy
     .where('status', '==', 'pending')
     .where('createdAt', '<', cutoff)
     .get();
-  let i = 0;
-  let batch = db.batch();
+  const expire = require('./orderExpiry').service(
+    withTransaction(db,tiaDb()),()=>FieldValue.serverTimestamp());
+  let expired=0,skipped=0,review=0;
   for (const doc of oldOrders.docs) {
-    batch.update(doc.ref, { status: 'cancelled', cancelReason: 'Expirado automaticamente' });
-    i += 1;
-    if (i >= 400) {
-      await batch.commit();
-      batch = db.batch();
-      i = 0;
+    try {
+      const result=await expire(doc.id,cutoff.getTime());
+      if(result.expired) expired++; else skipped++;
+    } catch(e) {
+      // A reserva inconsistente fica intacta; erros de infraestrutura
+      // não são ocultados, pois exigem nova execução.
+      if(!(e instanceof marketplace.MarketError)) throw e;
+      review++;
     }
   }
-  if (i > 0) await batch.commit();
+  console.info('order_expiry', {expired,skipped,review});
   return null;
 });
 

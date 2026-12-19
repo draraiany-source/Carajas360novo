@@ -23,6 +23,20 @@ function itemsOf(v) {
 const digest=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const clip=(v,n)=>typeof v==='string'?v.trim().slice(0,n):'';
 function activeCount(store){return Number.isSafeInteger(store.totalProducts)&&store.totalProducts>=0?store.totalProducts:0;}
+async function releaseReservation(tx,o,orderId,now,reason){
+  if(!Array.isArray(o.items)||!o.items.length||o.items.length>30)fail('failed-precondition','Reserva inconsistente.');
+  const restores=[];
+  for(const line of o.items){
+    const productId=id(line.productId),qty=line.qty;
+    if(!Number.isSafeInteger(qty)||qty<1||qty>50||restores.some(x=>x.productId===productId))fail('failed-precondition','Reserva inconsistente.');
+    const p=await tx.get('products/'+productId);
+    if(!p||p.storeId!==o.storeId)fail('failed-precondition','Produto da reserva precisa de revisão.');
+    restores.push({productId,value:stock(stock(p.stock)+qty)});
+  }
+  for(const x of restores)tx.set('products/'+x.productId,{stock:x.value,updatedAt:now()},{merge:true});
+  tx.set('orders/'+orderId,{status:'cancelled',inventoryStatus:'released',cancelledAt:now(),cancelReason:clip(reason,200)||'Cancelado'},{merge:true});
+  return {ok:true,status:'cancelled'};
+}
 function service(db,now=()=>new Date().toISOString(),newId=randomUUID){
   async function checkout(uid,data) {
     id(uid); const key=id(data?.requestKey),items=itemsOf(data?.items),expected=data?.expectedTotalCents;
@@ -84,18 +98,7 @@ function service(db,now=()=>new Date().toISOString(),newId=randomUUID){
       if(o.status==='cancelled'&&o.inventoryStatus==='released')return {ok:true,status:'cancelled',already:true};
       if(!['pending','accepted'].includes(o.status)||o.paymentStatus!=='unpaid'||o.inventoryStatus!=='reserved')
         fail('failed-precondition','Pedido pago, legado ou encerrado exige análise; estoque não alterado.');
-      if(!Array.isArray(o.items)||!o.items.length||o.items.length>30)fail('failed-precondition','Reserva inconsistente.');
-      const restores=[];
-      for(const line of o.items){
-        const productId=id(line.productId),qty=line.qty;
-        if(!Number.isSafeInteger(qty)||qty<1||qty>50||restores.some(x=>x.productId===productId))fail('failed-precondition','Reserva inconsistente.');
-        const p=await tx.get('products/'+productId);
-        if(!p||p.storeId!==o.storeId)fail('failed-precondition','Produto da reserva precisa de revisão.');
-        restores.push({productId,value:stock(stock(p.stock)+qty)});
-      }
-      for(const x of restores)tx.set('products/'+x.productId,{stock:x.value,updatedAt:now()},{merge:true});
-      tx.set('orders/'+orderId,{status:'cancelled',inventoryStatus:'released',cancelledAt:now(),cancelReason:clip(data.reason,200)||'Cancelado'},{merge:true});
-      return {ok:true,status:'cancelled'};
+      return releaseReservation(tx,o,orderId,now,data.reason);
     });
   }
   async function saveProduct(uid,data) {
@@ -130,4 +133,4 @@ function service(db,now=()=>new Date().toISOString(),newId=randomUUID){
   }
   return {checkout,action,saveProduct,archive};
 }
-module.exports={service,MarketError};
+module.exports={service,MarketError,releaseReservation};
