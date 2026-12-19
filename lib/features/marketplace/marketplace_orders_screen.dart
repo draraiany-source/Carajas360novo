@@ -153,6 +153,13 @@ class _MarketplaceOrdersState extends State<MarketplaceOrdersScreen> {
               builder: (_) => _MarketplaceSimulationDialog(orderId: id, seller: _seller),
             ),
           ),
+        if (_simulationAvailable)
+          OutlinedButton.icon(
+            icon: const Icon(Icons.local_shipping_outlined),
+            label: const Text('Logística fictícia'),
+            onPressed: busy ? null : () => showDialog<void>(
+              context: context, builder: (_) => MarketplaceFulfillmentDialog(orderId: id)),
+          ),
         if (busy) const LinearProgressIndicator(),
       ]),
     ));
@@ -248,7 +255,7 @@ class _MarketplaceSimulationDialogState extends State<_MarketplaceSimulationDial
                 OutlinedButton(onPressed: () => _call('decline'), child: const Text('Simular recusa')),
               ],
               if (_eligible && status == 'approved' && widget.seller)
-                OutlinedButton(onPressed: () => _call('settle'), child: const Text('Simular repasse')),
+                OutlinedButton(onPressed: () => _call('settle'), child: const Text('Simular repasse após recebimento')),
               if (status == 'approved' || status == 'settled')
                 OutlinedButton(onPressed: () => _call('reverse'), child: const Text('Simular estorno')),
             ]),
@@ -257,6 +264,134 @@ class _MarketplaceSimulationDialogState extends State<_MarketplaceSimulationDial
       )),
       actions: [
         TextButton(onPressed: _busy ? null : () => _call('status'), child: const Text('Atualizar')),
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Fechar')),
+      ],
+    );
+  }
+}
+
+/// Painel exclusivamente de teste. O servidor determina o papel a cada chamada.
+class MarketplaceFulfillmentDialog extends StatefulWidget {
+  final String? orderId;
+  const MarketplaceFulfillmentDialog({super.key, this.orderId});
+
+  @override
+  State<MarketplaceFulfillmentDialog> createState() => _MarketplaceFulfillmentDialogState();
+}
+
+class _MarketplaceFulfillmentDialogState extends State<MarketplaceFulfillmentDialog> {
+  final _reference = TextEditingController();
+  final _driver = TextEditingController();
+  Map<String, dynamic>? _state;
+  bool _busy = false, _loaded = false, _eligible = false;
+  String? _role, _error, _loadedId;
+
+  @override
+  void initState() {
+    super.initState();
+    _reference.text = widget.orderId ?? '';
+    if (widget.orderId != null) _call('status');
+  }
+
+  @override
+  void dispose() {
+    _reference.dispose(); _driver.dispose();
+    super.dispose();
+  }
+
+  Future<void> _call(String action, {String? mode}) async {
+    final orderId = _reference.text.trim();
+    if (_busy || orderId.isEmpty) return;
+    if (action != 'status' && orderId != _loadedId) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      final result = await CloudFn.call('simulateMarketplaceFulfillment', {
+        'orderId': orderId, 'action': action, if (mode != null) 'mode': mode,
+        if (action == 'assign') 'driverId': _driver.text.trim(),
+      });
+      if (!mounted) return;
+      if (result['ok'] != true || result['simulated'] != true) throw StateError('Resposta inválida');
+      setState(() {
+        _state = result['state'] is Map ? Map<String, dynamic>.from(result['state'] as Map) : null;
+        _role = result['role']?.toString(); _eligible = result['eligible'] == true;
+        _loadedId = orderId; _loaded = true;
+      });
+    } on CloudCallException catch (e) {
+      if (mounted) setState(() { _error = e.message; _loaded = false; });
+    } catch (_) {
+      if (mounted) setState(() { _error = 'Confirmação indisponível. Atualize o pedido.'; _loaded = false; });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String _status(dynamic v) => const {
+    'requested':'Solicitada', 'preparing':'Em preparação', 'ready':'Pronta',
+    'assigned':'Entregador atribuído', 'driver_accepted':'Entregador aceitou',
+    'in_transit':'Em trânsito', 'arrived':'Chegou ao destino',
+    'handed_off':'Retirada registrada', 'completed':'Recebimento confirmado', 'cancelled':'Cancelada',
+  }[v] ?? 'Não iniciada';
+
+  Widget _button(String action, String label) =>
+    OutlinedButton(onPressed: _busy ? null : () => _call(action), child: Text(label));
+
+  @override
+  Widget build(BuildContext context) {
+    final s = _state;
+    final status = s?['status'], mode = s?['mode'];
+    final buyer = _role == 'buyer', seller = _role == 'seller', driver = _role == 'driver';
+    return AlertDialog(
+      title: const Text('Logística fictícia'),
+      content: SingleChildScrollView(child: Column(
+        mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Teste local sem entrega, localização ou pagamento reais.'),
+          if (widget.orderId == null) TextField(
+            controller: _reference, enabled: !_busy,
+            decoration: const InputDecoration(labelText: 'ID da reserva fictícia'),
+            onChanged: (_) => setState(() { _loaded = false; _state = null; _role = null; }),
+          ),
+          if (_busy) const LinearProgressIndicator(),
+          if (_error != null) Text(_error!, style: const TextStyle(color: AppColors.error)),
+          if (_loaded) ...[
+            const SizedBox(height: 8),
+            Text(_status(status), style: const TextStyle(fontWeight: FontWeight.bold)),
+            if (mode != null) Text(mode == 'pickup' ? 'Retirada fictícia' : 'Entrega fictícia'),
+            if (!_eligible) const Text('Avanço bloqueado: reserva ou pagamento fictício indisponível.'),
+            if (_eligible && !_busy) ...[
+              if (s == null && buyer) Wrap(spacing: 8, children: [
+                OutlinedButton(onPressed: () => _call('request', mode: 'pickup'), child: const Text('Simular retirada')),
+                OutlinedButton(onPressed: () => _call('request', mode: 'delivery'), child: const Text('Simular entrega')),
+              ]),
+              if (seller && status == 'requested') _button('prepare', 'Preparar'),
+              if (seller && status == 'preparing') _button('ready', 'Marcar pronta'),
+              if (seller && status == 'ready' && mode == 'pickup') _button('handoff', 'Simular retirada'),
+              if (seller && status == 'ready' && mode == 'delivery') ...[
+                TextField(controller: _driver, decoration: const InputDecoration(labelText: 'UID do entregador fictício')),
+                _button('assign', 'Atribuir entregador'),
+              ],
+              if (driver && status == 'assigned') _button('accept_driver', 'Aceitar entrega'),
+              if (driver && status == 'driver_accepted') _button('collect', 'Simular coleta'),
+              if (driver && status == 'in_transit') _button('arrive', 'Simular chegada'),
+              if (buyer && (status == 'handed_off' || status == 'arrived')) _button('confirm', 'Confirmar recebimento fictício'),
+            ],
+            if (!_busy && (buyer || seller) && s != null && status != 'completed' && status != 'cancelled')
+              _button('cancel', 'Cancelar logística fictícia'),
+            if (s?['events'] is List) ...[
+              const Divider(),
+              const Text('Histórico de etapas', style: TextStyle(fontWeight: FontWeight.bold)),
+              for (final e in s!['events'] as List)
+                if (e is Map) Text(const {
+                  'request':'Solicitação','prepare':'Preparação','ready':'Pronta','assign':'Atribuição',
+                  'accept_driver':'Aceite do entregador','collect':'Coleta','arrive':'Chegada',
+                  'handoff':'Retirada','confirm':'Recebimento','cancel':'Cancelamento'
+                }[e['action']] ?? 'Etapa registrada'),
+            ],
+          ],
+        ],
+      )),
+      actions: [
+        TextButton(onPressed: _busy ? null : () => _call('status'), child: const Text('Consultar / atualizar')),
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Fechar')),
       ],
     );

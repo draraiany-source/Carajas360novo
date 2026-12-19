@@ -115,6 +115,11 @@ async function run() {
   await expect('lojista não lê ledger pela SDK direta',request(base+simDoc,'GET',company.token),false);
   await expect('comprador não aprova simulação diretamente',write(simDoc,{status:'approved'},client.token,true),false);
   await expect('lojista não grava repasse diretamente',write(simDoc,{status:'settled'},company.token,true),false);
+  const fulfillmentDoc='marketplaceFulfillments/market-reserved-'+suffix;
+  await expect('logística fictícia preparada pelo backend',write(fulfillmentDoc,{simulated:true,clientId:client.id,providerId:company.id,status:'requested'},'owner'));
+  await expect('comprador não lê logística diretamente',request(base+fulfillmentDoc,'GET',client.token),false);
+  await expect('lojista não modifica logística diretamente',write(fulfillmentDoc,{status:'completed'},company.token,true),false);
+  await expect('terceiro não cria logística diretamente',write('marketplaceFulfillments/forged-'+suffix,{simulated:true,status:'completed'},other.token),false);
   await expect('comprador lê sua reserva',request(base+marketOrder,'GET',client.token));
   await expect('lojista lê reserva própria',request(base+marketOrder,'GET',company.token));
   await expect('outro lojista não lê reserva',request(base+marketOrder,'GET',other.token),false);

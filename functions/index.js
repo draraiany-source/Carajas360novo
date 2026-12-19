@@ -179,6 +179,14 @@ exports.simulateMarketplacePayment=functions.region(REGION).https.onCall(async(d
   return marketCall(()=>require('./marketplaceSimulation').service(withTransaction(db,tiaDb())).run(auth.uid,data));
 });
 
+exports.simulateMarketplaceFulfillment=functions.region(REGION).https.onCall(async(data,context)=>{
+  if (!marketplaceSimulationEnabled(process.env))
+    throw httpsError('failed-precondition','Logística fictícia disponível somente no emulador local autorizado.');
+  const auth=requireAuth(context);
+  await enforceRateLimit(auth.uid,'marketFulfillment',30,60*1000);
+  return marketCall(()=>require('./marketplaceFulfillment').service(withTransaction(db,tiaDb())).run(auth.uid,data));
+});
+
 exports.transitionOrder = functions.region(REGION).https.onCall(async (data, context) => {
   const auth = requireAuth(context);
   const orderId = String(data?.orderId || '');

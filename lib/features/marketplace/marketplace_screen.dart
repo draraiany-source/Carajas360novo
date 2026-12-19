@@ -7,6 +7,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/constants/app_assets.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/constants/runtime_config.dart';
+import '../../core/utils/firebase_bootstrap.dart';
 import '../../core/security/order_policy.dart';
 import '../../shared/models/models.dart';
 import '../../shared/services/firebase_service.dart';
@@ -459,6 +460,18 @@ class _MarketState extends State<MarketplaceScreen> {
                 label: const Text('Minhas reservas'),
                 onPressed: () => Navigator.push(context, MaterialPageRoute(
                     builder: (_) => const MarketplaceOrdersScreen())),
+              ),
+            )),
+          if (RuntimeConfig.firebaseReady && FirebaseBootstrap.shouldUseEmulator &&
+              CloudFn.projectId == 'demo-carajas360' &&
+              const bool.fromEnvironment('MARKETPLACE_SIMULATION_ENABLED'))
+            SliverToBoxAdapter(child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: OutlinedButton.icon(
+                icon: const Icon(Icons.local_shipping_outlined),
+                label: const Text('Entregador — teste local'),
+                onPressed: () => showDialog<void>(context: context,
+                    builder: (_) => const MarketplaceFulfillmentDialog()),
               ),
             )),
           if (_catalogError || _filtered.isEmpty)

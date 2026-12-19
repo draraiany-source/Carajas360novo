@@ -429,6 +429,10 @@ service cloud.firestore {
     }
 
     // Ledger fictício: acesso exclusivo via callable autenticada e gate de emulador.
+    match /marketplaceFulfillments/{id} {
+      allow read, write: if false;
+    }
+
     match /marketplaceSimulations/{id} {
       allow read, write: if false;
     }

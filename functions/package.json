@@ -2,7 +2,7 @@
   "name": "servicoconecta-functions",
   "description": "Cloud Functions - ServiçoConecta",
   "scripts": {
-    "test": "node --test orderPolicy.test.js ai/tia.test.js platform/tools.test.js payments/adapter.test.js agenda/reminders.test.js environmentPolicy.test.js providerDocuments.test.js marketplace.test.js marketplaceSimulation.test.js",
+    "test": "node --test orderPolicy.test.js ai/tia.test.js platform/tools.test.js payments/adapter.test.js agenda/reminders.test.js environmentPolicy.test.js providerDocuments.test.js marketplace.test.js marketplaceSimulation.test.js marketplaceFulfillment.test.js",
     "serve": "firebase emulators:start --only functions",
     "shell": "firebase functions:shell",
     "deploy": "firebase deploy --only functions",

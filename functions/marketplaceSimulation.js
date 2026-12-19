@@ -50,6 +50,11 @@ function service(db,now=Date.now){
       const target={approve:'approved',decline:'declined',settle:'settled',reverse:'reversed'}[action];
       if(old.status===target)return {ok:true,simulated:true,state:old,orderEligible:allowedOrder(o),already:true};
       if(action!=='reverse'&&!allowedOrder(o))fail('failed-precondition','Reserva cancelada ou indisponível.');
+      if(action==='settle'){
+        const f=await tx.get('marketplaceFulfillments/'+orderId);
+        if(!f||f.simulated!==true||f.status!=='completed'||f.orderId!==orderId||f.clientId!==o.clientId||f.providerId!==o.providerId)
+          fail('failed-precondition','Confirme a retirada ou entrega fictícia antes de simular repasse.');
+      }
       const from={approve:['pending'],decline:['pending'],settle:['approved'],reverse:['approved','settled']}[action];
       if(!from.includes(old.status))fail('failed-precondition','Etapa fictícia não permitida.');
       const entry={...old,status:target,events:[...old.events,{action,actor:uid,at:now()}]};
