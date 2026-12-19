@@ -29,7 +29,7 @@ void main() {
     await tester.tap(find.text('Meus pedidos'));
     await tester.pumpAndSettle();
     expect(find.text('Destino pedidos'), findsOneWidget);
-    await tester.pageBack();
+    Navigator.of(tester.element(find.text('Destino pedidos'))).pop();
     await tester.pumpAndSettle();
     await tester.tap(find.text('Receber'));
     await tester.pumpAndSettle();

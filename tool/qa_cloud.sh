@@ -33,8 +33,9 @@ run_check() {
 flutter --version
 node --version
 java -version
-# A matriz estática contém bloqueio iOS conhecido; não impede testes Android/web.
-run_check "Preflight estático (inclui iOS)" python3 tool/preflight_homologacao.py
+# O iOS tem workflow separado em macOS. A matriz completa continua disponível.
+run_check "Preflight estático Android/web" python3 tool/preflight_homologacao.py --android-web-only
+run_check "Teste da preparação NDK" python3 tool/test_prepare_android_sdk_ci.py
 run_check "Teste do verificador de APK" python3 tool/test_verify_android_apk.py
 run_check "Testes Node" npm --prefix functions test
 run_check "Matriz Auth/Firestore emuladores" npx --yes --package firebase-tools@14.22.0 firebase emulators:exec --only auth,firestore --project demo-carajas360 'env -u FIREBASE_CONFIG RUN_RULES_EMULATOR=1 FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 GCLOUD_PROJECT=demo-carajas360 node functions/rules-emulator-check.js'
@@ -45,10 +46,18 @@ if flutter pub get --enforce-lockfile; then
   if [[ -d build/web ]]; then
     run_check "Manifesto e bootstrap web" bash -c 'test -s build/web/manifest.json && test -s build/web/flutter_bootstrap.js && test -s build/web/index.html'
   fi
-  run_check "APK debug QA" flutter build apk --debug --dart-define=APP_ENV=local --dart-define=USE_FIREBASE_EMULATOR=true --dart-define=MARKETPLACE_SIMULATION_ENABLED=true
-  if [[ -f build/app/outputs/flutter-apk/app-debug.apk ]]; then
-    sha256sum build/app/outputs/flutter-apk/app-debug.apk
-    run_check "Manifesto compilado APK QA" python3 tool/verify_android_apk.py build/app/outputs/flutter-apk/app-debug.apk
+  before_sdk=$failures
+  run_check "SDK NDK/CMake fixados" bash tool/prepare_android_sdk_ci.sh
+  if [[ "$failures" -eq "$before_sdk" ]]; then
+    run_check "APK debug QA" flutter build apk --debug --dart-define=APP_ENV=local --dart-define=USE_FIREBASE_EMULATOR=true --dart-define=MARKETPLACE_SIMULATION_ENABLED=true
+    if [[ -f build/app/outputs/flutter-apk/app-debug.apk ]]; then
+      sha256sum build/app/outputs/flutter-apk/app-debug.apk
+      run_check "Manifesto compilado APK QA" python3 tool/verify_android_apk.py build/app/outputs/flutter-apk/app-debug.apk
+    else
+      echo "BLOCKED: APK ausente; manifesto não inspecionado"; failures=$((failures+1))
+    fi
+  else
+    echo "BLOCKED: NDK/CMake não confirmados; APK não compilado."
   fi
 else
   echo 'BLOCKED: pub get com lock falhou; Flutter analyze/test/build não executados.'
