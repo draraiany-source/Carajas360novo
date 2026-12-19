@@ -7,8 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 class _AllowHttpOverrides extends HttpOverrides {
   @override
   HttpClient createHttpClient(SecurityContext? context) {
-    return super.createHttpClient(context)
-      ..badCertificateCallback = (_, __, ___) => true;
+    return super.createHttpClient(context);
   }
 }
 
@@ -83,14 +82,15 @@ void main() {
   HttpOverrides.global = _AllowHttpOverrides();
 
   test('auth lifecycle against Auth+Firestore emulators', () async {
-    final reachable = await _authEmulatorReachable();
-    if (!reachable) {
-      // Ambiente sem emuladores: não falha a suíte unitária local/CI.
-      // Rode com Auth em :9099 e Firestore em :8080 para executar de fato.
-      markTestSkipped(
-          'Auth emulator not reachable on localhost:9099');
+    if (Platform.environment['RUN_AUTH_FLOW_EMULATOR'] != '1') {
+      markTestSkipped('Explicit emulator opt-in required');
       return;
     }
+    expect(Platform.environment['GCLOUD_PROJECT'], 'demo-carajas360');
+    expect(Platform.environment['FIRESTORE_EMULATOR_HOST'], '127.0.0.1:8080');
+    expect(Platform.environment['FIREBASE_AUTH_EMULATOR_HOST'], '127.0.0.1:9099');
+    expect(await _authEmulatorReachable(), isTrue,
+        reason: 'Requested Auth emulator must be reachable');
 
     // firebase_core needs platform channels; unit tests run on the Dart VM.
     // Exercise Auth+Firestore emulators via REST (full product auth lifecycle).

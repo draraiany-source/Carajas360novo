@@ -39,7 +39,7 @@ run_check "Testes Node" npm --prefix functions test
 run_check "Matriz Auth/Firestore emuladores" npx --yes --package firebase-tools@14.22.0 firebase emulators:exec --only auth,firestore --project demo-carajas360 'env -u FIREBASE_CONFIG RUN_RULES_EMULATOR=1 FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 GCLOUD_PROJECT=demo-carajas360 node functions/rules-emulator-check.js'
 if flutter pub get --enforce-lockfile; then
   run_check "Flutter analyze (erros)" flutter analyze --no-fatal-infos --no-fatal-warnings
-  run_check "Flutter test" flutter test
+  run_check "Flutter test com emuladores" npx --yes --package firebase-tools@14.22.0 firebase emulators:exec --only auth,firestore --project demo-carajas360 'env -u FIREBASE_CONFIG RUN_AUTH_FLOW_EMULATOR=1 FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 GCLOUD_PROJECT=demo-carajas360 flutter test'
   run_check "Web debug demo" flutter build web --debug --dart-define=APP_ENV=local --dart-define=USE_FIREBASE_EMULATOR=true --dart-define=MARKETPLACE_SIMULATION_ENABLED=true
   if [[ -d build/web ]]; then
     run_check "Manifesto e bootstrap web" bash -c 'test -s build/web/manifest.json && test -s build/web/flutter_bootstrap.js && test -s build/web/index.html'
