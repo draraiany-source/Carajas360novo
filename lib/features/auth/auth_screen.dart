@@ -335,6 +335,7 @@ class _LoginState extends State<LoginScreen>
   }
 
   void _err(String m) {
+    if (!mounted) return;
     setState(() => _loading = false);
     snack(context, m, bg: AppColors.error);
   }
@@ -628,7 +629,7 @@ class _LoginState extends State<LoginScreen>
                                           try {
                                             await AuthService.resetPassword(
                                                 email);
-                                            if (mounted) {
+                                            if (context.mounted) {
                                               snack(context,
                                                   'E-mail de recuperação enviado!',
                                                   bg: AppColors.secondary);
@@ -1578,3 +1579,4 @@ class _GlassIconButton extends StatelessWidget {
     );
   }
 }
+
