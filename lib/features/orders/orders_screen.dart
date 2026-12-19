@@ -13,6 +13,7 @@ import '../../shared/widgets/c360_ui.dart';
 import '../tia/order_detail_panel.dart';
 import '../../shared/widgets/widgets.dart';
 import '../resolve/resolve_screen.dart';
+import '../marketplace/marketplace_orders_screen.dart';
 
 // ─────────────────────────────────────────────────────────────
 // FAVORITES SCREEN (Vol.3/Vol.5: coleção favorites)
@@ -428,6 +429,14 @@ class _MyOrdersState extends State<MyOrdersScreen> {
   }
 
   Widget _actions(BuildContext context, OrderModel order) {
+    if (order.category == 'marketplace') {
+      return IconButton(
+        tooltip: 'Abrir reservas do marketplace',
+        icon: const Icon(Icons.receipt_long_outlined),
+        onPressed: () => Navigator.push(context, MaterialPageRoute(
+            builder: (_) => const MarketplaceOrdersScreen())),
+      );
+    }
     return PopupMenuButton<String>(
       icon: const Icon(Icons.more_horiz_rounded),
       onSelected: (v) {

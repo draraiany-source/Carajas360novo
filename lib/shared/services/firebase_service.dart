@@ -980,6 +980,21 @@ class FS {
     }
   }
 
+  /// Últimos 100 pedidos de marketplace do comprador ou de uma loja própria.
+  static Stream<List<Map<String, dynamic>>> marketplaceOrdersStream({String? storeId}) {
+    final uid = _uid;
+    if (uid == null) return Stream.error(StateError('Entre na sua conta.'));
+    Query<Map<String, dynamic>> query = _db.collection(Col.orders)
+        .where(storeId == null ? 'clientId' : 'providerId', isEqualTo: uid)
+        .where('type', isEqualTo: 'marketplace');
+    if (storeId != null) query = query.where('storeId', isEqualTo: storeId);
+    return query.orderBy('createdAt', descending: true).limit(100).snapshots()
+        .map((s) => s.docs.map((d) => {...d.data(), 'id': d.id}).toList());
+  }
+
+  static Future<Map<String, dynamic>> marketplaceOrderAction(String id, String action) =>
+      _transition(id, action, extra: {'reason': 'Cancelamento de reserva marketplace'});
+
   static Future<Map<String, dynamic>> createCartOrder(Map<String, dynamic> data) async {
     return CloudFn.call('createMarketplaceOrder', data);
   }
@@ -1088,8 +1103,12 @@ class FS {
     if (store.id.isEmpty) {
       final doc = await _db
           .collection(Col.stores)
-          .add({...data, 'createdAt': FieldValue.serverTimestamp()});
+          .add({...data, 'verified': false, 'rating': 0, 'totalReviews': 0,
+          'totalProducts': 0, 'active': true, 'createdAt': FieldValue.serverTimestamp()});
       return doc.id;
+    }
+    for (final key in ['verified', 'rating', 'totalReviews', 'totalProducts', 'active']) {
+      data.remove(key);
     }
     await _db
         .collection(Col.stores)

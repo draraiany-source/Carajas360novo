@@ -7,6 +7,7 @@ import '../../core/constants/app_constants.dart';
 import '../../shared/models/models.dart';
 import '../../shared/services/firebase_service.dart';
 import '../../shared/widgets/widgets.dart';
+import 'marketplace_orders_screen.dart';
 
 // ─────────────────────────────────────────────────────────────
 // MINHA LOJA (Vol.12: Marketplace — lojas de empresas)
@@ -29,6 +30,7 @@ class StoreScreen extends StatelessWidget {
             if (snap.connectionState == ConnectionState.waiting) {
               return const Center(child: CircularProgressIndicator());
             }
+            if (snap.hasError) return const Center(child: Text('Não foi possível consultar a loja. Tente novamente.'));
             final store = snap.data;
             return store == null ? _StoreForm() : _StoreDashboard(store: store);
           },
@@ -68,6 +70,7 @@ class _StoreFormState extends State<_StoreForm> {
       return;
     }
     setState(() => _saving = true);
+    try {
     final id = await FS.saveStore(StoreModel(
       id: '',
       ownerId: '',
@@ -84,6 +87,11 @@ class _StoreFormState extends State<_StoreForm> {
     setState(() => _saving = false);
     snack(context, id != null ? '✅ Loja criada!' : 'Falha ao criar a loja.',
         bg: id != null ? AppColors.secondary : AppColors.error);
+    } catch (_) {
+      if (mounted) snack(context, 'Falha ao criar a loja. Tente novamente.', bg: AppColors.error);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   @override
@@ -332,8 +340,9 @@ class _StoreDashboard extends StatelessWidget {
                         builder: (_) => _CatalogScreen(store: store)))),
             _menu(context, '🎟️', 'Cupons', 'Gerencie cupons de desconto',
                 () => Navigator.pushNamed(context, Routes.coupons)),
-            _menu(context, '📋', 'Pedidos', 'Acompanhe as vendas',
-                () => Navigator.pushNamed(context, Routes.myOrders)),
+            _menu(context, '📋', 'Pedidos da loja', 'Acompanhe e gerencie reservas',
+                () => Navigator.push(context, MaterialPageRoute(
+                    builder: (_) => MarketplaceOrdersScreen(storeId: store.id)))),
           ]),
         )),
       ]);
@@ -417,6 +426,7 @@ class _CatalogScreen extends StatelessWidget {
             if (snap.connectionState == ConnectionState.waiting) {
               return const Center(child: CircularProgressIndicator());
             }
+            if (snap.hasError) return const Center(child: Text('Não foi possível carregar o catálogo.'));
             final items = snap.data ?? [];
             if (items.isEmpty) {
               return const EmptyState(
@@ -845,7 +855,8 @@ class StoreProfileScreen extends StatelessWidget {
                         padding: EdgeInsets.all(30),
                         child: Center(child: CircularProgressIndicator())));
               }
-              final items = snap.data ?? [];
+              if (snap.hasError) return const Center(child: Text('Não foi possível carregar o catálogo.'));
+            final items = snap.data ?? [];
               if (items.isEmpty) {
                 return const SliverToBoxAdapter(
                     child: Padding(

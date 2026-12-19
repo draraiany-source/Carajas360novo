@@ -12,6 +12,7 @@ import '../../shared/models/models.dart';
 import '../../shared/services/firebase_service.dart';
 import '../../shared/widgets/widgets.dart';
 import '../wallet/wallet_screen.dart';
+import 'marketplace_orders_screen.dart';
 
 class MarketProduct {
   final String id, name, emoji, category, store;
@@ -328,7 +329,7 @@ class _MarketState extends State<MarketplaceScreen> {
                                         color: Colors.white,
                                         fontWeight: FontWeight.w900,
                                         fontSize: 22)),
-                                Text('Entrega rápida na sua porta',
+                                Text('Catálogo e reservas de produtos',
                                     style: TextStyle(
                                         color: Colors.white70, fontSize: 12))
                               ]),
@@ -450,6 +451,16 @@ class _MarketState extends State<MarketplaceScreen> {
                                                   : AppColors.textDark))
                                     ])));
                       }))))),
+          if (RuntimeConfig.firebaseReady)
+            SliverToBoxAdapter(child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: OutlinedButton.icon(
+                icon: const Icon(Icons.receipt_long_outlined),
+                label: const Text('Minhas reservas'),
+                onPressed: () => Navigator.push(context, MaterialPageRoute(
+                    builder: (_) => const MarketplaceOrdersScreen())),
+              ),
+            )),
           if (_catalogError || _filtered.isEmpty)
             SliverToBoxAdapter(child: Padding(
               padding: const EdgeInsets.all(20),

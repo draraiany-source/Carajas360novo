@@ -119,10 +119,20 @@ service cloud.firestore {
 
     match /stores/{storeId} {
       allow read: if true;
-      allow create: if isAuth() && request.resource.data.ownerId == uid();
-      allow update: if isAdmin() || (isOwner(resource.data.ownerId) &&
-        request.resource.data.ownerId == resource.data.ownerId);
-      allow delete: if isOwner(resource.data.ownerId) || isAdmin();
+      allow create: if isAuth() && request.resource.data.ownerId == uid()
+        && request.resource.data.get('verified', false) == false
+        && request.resource.data.get('rating', 0) == 0
+        && request.resource.data.get('totalReviews', 0) == 0
+        && request.resource.data.get('totalProducts', 0) == 0
+        && request.resource.data.get('active', true) == true;
+      allow update: if request.resource.data.ownerId == resource.data.ownerId
+        && (isAdmin() || (isOwner(resource.data.ownerId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'name', 'cnpj', 'logoUrl', 'bannerUrl', 'description', 'phone',
+          'city', 'state', 'categories'
+        ])));
+      // Preserva referência de pedido, estoque e histórico; desativação administrativa.
+      allow delete: if false;
     }
 
     match /products/{productId} {

@@ -180,6 +180,7 @@ exports.transitionOrder = functions.region(REGION).https.onCall(async (data, con
 
   const initial=await db.collection('orders').doc(orderId).get();
   if(initial.exists&&initial.data().type==='marketplace'){
+    await enforceRateLimit(auth.uid,'marketAction',30,60*1000);
     const adminUser=await isAdmin(auth);
     return marketCall(()=>marketService().action(auth.uid,{orderId,action,reason:data?.reason},adminUser));
   }

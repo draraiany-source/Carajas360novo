@@ -75,7 +75,7 @@ function service(db,now=()=>new Date().toISOString(),newId=randomUUID){
       if(!buyer&&!seller&&!isAdmin)fail('permission-denied','Pedido de outro usuário.');
       if(action==='accept'){
         if(!seller&&!isAdmin)fail('permission-denied','Somente a loja aceita o pedido.');
-        if(o.status==='accepted'&&o.inventoryStatus==='reserved')return {ok:true,status:'accepted',already:true};
+        if(o.status==='accepted'&&o.inventoryStatus==='reserved'&&o.paymentStatus==='unpaid')return {ok:true,status:'accepted',already:true};
         if(o.status!=='pending'||o.inventoryStatus!=='reserved'||o.paymentStatus!=='unpaid')fail('failed-precondition','Pedido não disponível.');
         tx.set('orders/'+orderId,{status:'accepted',acceptedAt:now()},{merge:true});
         return {ok:true,status:'accepted'};
