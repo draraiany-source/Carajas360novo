@@ -154,7 +154,17 @@ const marketplace=require('./marketplace');
 function marketService(){return marketplace.service(withTransaction(db,tiaDb()),()=>admin.firestore.FieldValue.serverTimestamp());}
 async function marketCall(action){
   try { return await action(); }
-  catch(e) { if(e instanceof marketplace.MarketError)throw httpsError(e.code,e.message);throw httpsError('internal','Não foi possível concluir a operação do marketplace.'); }
+  catch(e) {
+    if(e instanceof marketplace.MarketError)throw httpsError(e.code,e.message);
+    // Diagnóstico exclusivo do projeto demo no emulador: nenhuma mensagem
+    // interna é devolvida ao cliente ou registrada em produção.
+    if(process.env.FUNCTIONS_EMULATOR==='true' &&
+      process.env.GCLOUD_PROJECT==='demo-carajas360' &&
+      process.env.APP_ENV==='local') {
+      console.error('MARKET_QA_ERROR',e?.name,e?.code,String(e?.message||'').slice(0,500));
+    }
+    throw httpsError('internal','Não foi possível concluir a operação do marketplace.');
+  }
 }
 exports.createMarketplaceOrder=functions.region(REGION).https.onCall(async(data,context)=>{
   const auth=requireAuth(context);
