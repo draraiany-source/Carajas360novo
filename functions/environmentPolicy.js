@@ -31,6 +31,18 @@ function realPaymentsEnabled(env) {
   return realIntegrationsAllowed(env) && env.PAYMENTS_ENABLED === 'true';
 }
 
+// A simulação financeira só existe nos emuladores locais do projeto demo.
+function marketplaceSimulationEnabled(env) {
+  try { assertSeedEnvironment(env); } catch (_) { return false; }
+  return env.APP_ENV === 'local' &&
+    env.MARKETPLACE_SIMULATION_ENABLED === 'true' &&
+    env.FUNCTIONS_EMULATOR === 'true' &&
+    projectId(env) === DEMO_PROJECT &&
+    ['127.0.0.1:8080', 'localhost:8080', '[::1]:8080'].includes(env.FIRESTORE_EMULATOR_HOST) &&
+    ['127.0.0.1:9099', 'localhost:9099', '[::1]:9099'].includes(env.FIREBASE_AUTH_EMULATOR_HOST) &&
+    env.PAYMENTS_ENABLED !== 'true';
+}
+
 function aiEnvironment(env) {
   const allowed = realIntegrationsAllowed(env) && env.AI_ENABLED === 'true';
   return Object.fromEntries(
@@ -57,4 +69,4 @@ function assertSeedEnvironment(env) {
   return DEMO_PROJECT;
 }
 
-module.exports = { PROD_PROJECT, DEMO_PROJECT, projectId, realIntegrationsAllowed, realPaymentsEnabled, realPushEnabled, aiEnvironment, assertSeedEnvironment };
+module.exports = { PROD_PROJECT, DEMO_PROJECT, projectId, realIntegrationsAllowed, realPaymentsEnabled, realPushEnabled, marketplaceSimulationEnabled, aiEnvironment, assertSeedEnvironment };

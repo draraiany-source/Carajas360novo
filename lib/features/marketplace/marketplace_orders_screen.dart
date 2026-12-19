@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/constants/runtime_config.dart';
+import '../../core/utils/firebase_bootstrap.dart';
 import '../../core/security/order_policy.dart';
 import '../../core/theme/app_colors.dart';
 import '../../shared/services/firebase_service.dart';
@@ -19,6 +20,11 @@ class _MarketplaceOrdersState extends State<MarketplaceOrdersScreen> {
   final Set<String> _busy = {};
   String _filter = 'all';
   bool get _seller => widget.storeId != null;
+  bool get _simulationAvailable => RuntimeConfig.firebaseReady &&
+      FirebaseBootstrap.shouldUseEmulator &&
+      CloudFn.projectId == 'demo-carajas360' &&
+      const bool.fromEnvironment('MARKETPLACE_SIMULATION_ENABLED');
+
 
   @override
   void initState() {
@@ -138,8 +144,121 @@ class _MarketplaceOrdersState extends State<MarketplaceOrdersScreen> {
             onPressed: busy ? null : () => _action(id, _seller && pending ? 'decline' : 'cancel'),
             child: Text(_seller && pending ? 'Recusar' : 'Cancelar')),
         ]),
+        if (_simulationAvailable)
+          OutlinedButton.icon(
+            icon: const Icon(Icons.science_outlined),
+            label: const Text('Simulação financeira (teste)'),
+            onPressed: busy ? null : () => showDialog<void>(
+              context: context,
+              builder: (_) => _MarketplaceSimulationDialog(orderId: id, seller: _seller),
+            ),
+          ),
         if (busy) const LinearProgressIndicator(),
       ]),
     ));
+  }
+}
+
+// Não solicita dados de cartão, chave Pix, saldo ou dados bancários.
+class _MarketplaceSimulationDialog extends StatefulWidget {
+  final String orderId;
+  final bool seller;
+  const _MarketplaceSimulationDialog({required this.orderId, required this.seller});
+  @override
+  State<_MarketplaceSimulationDialog> createState() => _MarketplaceSimulationDialogState();
+}
+
+class _MarketplaceSimulationDialogState extends State<_MarketplaceSimulationDialog> {
+  Map<String, dynamic>? _state;
+  bool _eligible = false, _busy = false, _loaded = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _call('status');
+  }
+
+  Future<void> _call(String action, {String? method}) async {
+    if (_busy) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      final result = await CloudFn.call('simulateMarketplacePayment', {
+        'orderId': widget.orderId, 'action': action,
+        if (method != null) 'method': method,
+      });
+      if (!mounted) return;
+      if (result['simulated'] != true || result['ok'] != true) {
+        throw StateError('Resposta de simulação inválida.');
+      }
+      setState(() {
+        _state = result['state'] is Map ? Map<String, dynamic>.from(result['state'] as Map) : null;
+        _eligible = result['orderEligible'] == true;
+        _loaded = true;
+      });
+    } on CloudCallException catch (e) {
+      if (mounted) setState(() { _error = e.message; _loaded = false; });
+    } catch (_) {
+      if (mounted) setState(() { _error = 'Não foi possível confirmar a simulação. Atualize o estado.'; _loaded = false; });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String _money(dynamic cents) => cents is int ? PaySvc.fmt(cents / 100) : '—';
+  String _label(dynamic status) => const {
+    'pending': 'Aguardando resultado fictício',
+    'approved': 'Aprovado ficticiamente',
+    'declined': 'Recusado ficticiamente',
+    'settled': 'Repasse fictício registrado',
+    'reversed': 'Estorno fictício registrado',
+  }[status] ?? 'Não iniciado';
+
+  @override
+  Widget build(BuildContext context) {
+    final s = _state;
+    final status = s?['status'];
+    return AlertDialog(
+      title: const Text('Simulação financeira'),
+      content: SingleChildScrollView(child: Column(
+        mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Somente teste local. Nenhum valor será cobrado, transferido ou creditado.'),
+          if (_busy) const LinearProgressIndicator(),
+          if (_error != null) Text(_error!, style: const TextStyle(color: AppColors.error)),
+          if (_loaded) ...[
+            const SizedBox(height: 12),
+            Text(_label(status), style: const TextStyle(fontWeight: FontWeight.bold)),
+            if (s != null) ...[
+              Text('Total fictício: ${_money(s['grossCents'])}'),
+              Text('Comissão de teste: ${_money(s['commissionCents'])}'),
+              Text('Líquido de teste: ${_money(s['sellerCents'])}'),
+              Text('Repasse simulado: ${_money(s['simulatedPayoutCents'])}'),
+              if (status == 'reversed')
+                Text('Estorno simulado: ${_money(s['simulatedReversalCents'])}'),
+            ],
+            if (!_eligible) const Text('Reserva não está apta a simular pagamento ou repasse.'),
+            if (!_busy) Wrap(spacing: 8, runSpacing: 4, children: [
+              if (_eligible && s == null && !widget.seller) ...[
+                OutlinedButton(onPressed: () => _call('start', method: 'pix'), child: const Text('PIX fictício')),
+                OutlinedButton(onPressed: () => _call('start', method: 'card'), child: const Text('Cartão fictício')),
+              ],
+              if (_eligible && status == 'pending' && !widget.seller) ...[
+                OutlinedButton(onPressed: () => _call('approve'), child: const Text('Simular aprovação')),
+                OutlinedButton(onPressed: () => _call('decline'), child: const Text('Simular recusa')),
+              ],
+              if (_eligible && status == 'approved' && widget.seller)
+                OutlinedButton(onPressed: () => _call('settle'), child: const Text('Simular repasse')),
+              if (status == 'approved' || status == 'settled')
+                OutlinedButton(onPressed: () => _call('reverse'), child: const Text('Simular estorno')),
+            ]),
+          ],
+        ],
+      )),
+      actions: [
+        TextButton(onPressed: _busy ? null : () => _call('status'), child: const Text('Atualizar')),
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Fechar')),
+      ],
+    );
   }
 }

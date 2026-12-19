@@ -109,6 +109,12 @@ async function run() {
   await expect('empresa não altera estoque diretamente',write(product,{stock:999},company.token,true),false);
   const marketOrder='orders/market-reserved-'+suffix;
   await expect('reserva fictícia preparada pelo backend',write(marketOrder,{type:'marketplace',category:'marketplace',storeId:'s-'+suffix,clientId:client.id,providerId:company.id,status:'pending',paymentStatus:'unpaid'},'owner'));
+  const simDoc='marketplaceSimulations/market-reserved-'+suffix;
+  await expect('ledger fictício preparado pelo backend',write(simDoc,{simulated:true,clientId:client.id,providerId:company.id,status:'pending'},'owner'));
+  await expect('comprador não lê ledger pela SDK direta',request(base+simDoc,'GET',client.token),false);
+  await expect('lojista não lê ledger pela SDK direta',request(base+simDoc,'GET',company.token),false);
+  await expect('comprador não aprova simulação diretamente',write(simDoc,{status:'approved'},client.token,true),false);
+  await expect('lojista não grava repasse diretamente',write(simDoc,{status:'settled'},company.token,true),false);
   await expect('comprador lê sua reserva',request(base+marketOrder,'GET',client.token));
   await expect('lojista lê reserva própria',request(base+marketOrder,'GET',company.token));
   await expect('outro lojista não lê reserva',request(base+marketOrder,'GET',other.token),false);

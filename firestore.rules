@@ -428,6 +428,11 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Ledger fictício: acesso exclusivo via callable autenticada e gate de emulador.
+    match /marketplaceSimulations/{id} {
+      allow read, write: if false;
+    }
+
     match /paymentIntents/{id} {
       allow read: if isAuth() && (resource.data.userId == uid() || isAdmin());
       allow write: if false;

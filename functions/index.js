@@ -9,7 +9,7 @@ const functions = require('firebase-functions');
 const admin = require('firebase-admin');
 const axios = require('axios');
 const policy = require('./orderPolicy');
-const { realPaymentsEnabled, realIntegrationsAllowed, realPushEnabled } = require('./environmentPolicy');
+const { realPaymentsEnabled, realIntegrationsAllowed, realPushEnabled, marketplaceSimulationEnabled } = require('./environmentPolicy');
 const tia = require('./ai/handlers');
 
 admin.initializeApp();
@@ -168,6 +168,15 @@ exports.saveMarketplaceProduct=functions.region(REGION).https.onCall(async(data,
 exports.archiveMarketplaceProduct=functions.region(REGION).https.onCall(async(data,context)=>{
   const auth=requireAuth(context);
   return marketCall(()=>marketService().archive(auth.uid,data));
+});
+
+// Nenhum gateway, saldo, pagamento ou pedido real é alterado.
+exports.simulateMarketplacePayment=functions.region(REGION).https.onCall(async(data,context)=>{
+  if (!marketplaceSimulationEnabled(process.env))
+    throw httpsError('failed-precondition','Simulação disponível somente no emulador local autorizado.');
+  const auth=requireAuth(context);
+  await enforceRateLimit(auth.uid,'marketSimulation',30,60*1000);
+  return marketCall(()=>require('./marketplaceSimulation').service(withTransaction(db,tiaDb())).run(auth.uid,data));
 });
 
 exports.transitionOrder = functions.region(REGION).https.onCall(async (data, context) => {
