@@ -49,7 +49,7 @@ if flutter pub get --enforce-lockfile; then
   before_sdk=$failures
   run_check "SDK NDK/CMake fixados" bash tool/prepare_android_sdk_ci.sh
   if [[ "$failures" -eq "$before_sdk" ]]; then
-    run_check "APK debug QA" flutter build apk --debug --dart-define=APP_ENV=local --dart-define=USE_FIREBASE_EMULATOR=true --dart-define=MARKETPLACE_SIMULATION_ENABLED=true
+    run_check "APK debug QA" bash tool/build_android_qa.sh
     if [[ -f build/app/outputs/flutter-apk/app-debug.apk ]]; then
       sha256sum build/app/outputs/flutter-apk/app-debug.apk
       run_check "Manifesto compilado APK QA" python3 tool/verify_android_apk.py build/app/outputs/flutter-apk/app-debug.apk
