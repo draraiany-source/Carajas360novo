@@ -7,6 +7,7 @@
  */
 const functions = require('firebase-functions');
 const admin = require('firebase-admin');
+const { FieldValue } = require('firebase-admin/firestore');
 const axios = require('axios');
 const policy = require('./orderPolicy');
 const { realPaymentsEnabled, realIntegrationsAllowed, realPushEnabled, marketplaceSimulationEnabled } = require('./environmentPolicy');
@@ -72,7 +73,7 @@ async function notify(userId, title, body, type) {
     body: String(body).slice(0, 500),
     type: type || 'info',
     read: false,
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    createdAt: FieldValue.serverTimestamp(),
   });
 }
 
@@ -120,7 +121,7 @@ async function adjustWalletTx(tx, uid, type, amount, description, icon, extra) {
     description: description || '',
     icon: icon || '💰',
     status: type === 'withdraw' ? 'pending' : 'done',
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    createdAt: FieldValue.serverTimestamp(),
     ...(extra || {}),
   });
 }
@@ -151,7 +152,7 @@ function publicPaymentView(pay, id) {
 }
 
 const marketplace=require('./marketplace');
-function marketService(){return marketplace.service(withTransaction(db,tiaDb()),()=>admin.firestore.FieldValue.serverTimestamp());}
+function marketService(){return marketplace.service(withTransaction(db,tiaDb()),()=>FieldValue.serverTimestamp());}
 async function marketCall(action){
   try { return await action(); }
   catch(e) {
@@ -241,7 +242,7 @@ exports.transitionOrder = functions.region(REGION).https.onCall(async (data, con
 
     const updates = {
       status: to,
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
     };
 
     if (action === 'accept') {
@@ -250,14 +251,14 @@ exports.transitionOrder = functions.region(REGION).https.onCall(async (data, con
         throw httpsError('permission-denied', 'Prestador não disponível ou não validado');
       }
       updates.providerId = order.providerId || auth.uid;
-      updates.acceptedAt = admin.firestore.FieldValue.serverTimestamp();
+      updates.acceptedAt = FieldValue.serverTimestamp();
       const quoted = Number(data?.price);
       if (!(Number(order.price) > 0) && Number.isFinite(quoted) && quoted > 0) {
         updates.price = policy.round2(quoted);
       }
     }
     if (action === 'start') {
-      updates.startedAt = admin.firestore.FieldValue.serverTimestamp();
+      updates.startedAt = FieldValue.serverTimestamp();
     }
     if (action === 'cancel' || action === 'decline') {
       updates.cancelReason = action === 'decline'
@@ -274,7 +275,7 @@ exports.transitionOrder = functions.region(REGION).https.onCall(async (data, con
             : 'Transição de status inválida',
         );
       }
-      updates.completedAt = admin.firestore.FieldValue.serverTimestamp();
+      updates.completedAt = FieldValue.serverTimestamp();
 
       if (!order.payoutProcessed) {
         const paymentId = order.transactionId;
@@ -303,7 +304,7 @@ exports.transitionOrder = functions.region(REGION).https.onCall(async (data, con
         }
         updates.payoutProcessed = true;
         updates.payoutStatus = 'done';
-        updates.payoutAt = admin.firestore.FieldValue.serverTimestamp();
+        updates.payoutAt = FieldValue.serverTimestamp();
         updates.commission = decision.commission;
         updates.platformFee = decision.commission;
         updates.providerAmount = decision.providerAmount;
@@ -324,7 +325,7 @@ exports.transitionOrder = functions.region(REGION).https.onCall(async (data, con
           gatewayTransactionId: String(paymentId),
           status: 'payout_done',
           payoutProcessed: true,
-          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          createdAt: FieldValue.serverTimestamp(),
         });
       }
     }
@@ -403,7 +404,7 @@ exports.processPayout = functions.region(REGION).https.onCall(async (data, conte
     tx.update(orderRef, {
       payoutProcessed: true,
       payoutStatus: 'done',
-      payoutAt: admin.firestore.FieldValue.serverTimestamp(),
+      payoutAt: FieldValue.serverTimestamp(),
       commission: decision.commission,
       platformFee: decision.commission,
       providerAmount: decision.providerAmount,
@@ -420,7 +421,7 @@ exports.processPayout = functions.region(REGION).https.onCall(async (data, conte
       gatewayTransactionId: String(paymentId),
       status: 'payout_done',
       payoutProcessed: true,
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      createdAt: FieldValue.serverTimestamp(),
     });
     return { ok: true, already: false, payoutProcessed: true, providerAmount: decision.providerAmount };
   });
@@ -458,13 +459,13 @@ exports.payOrderWithWallet = functions.region(REGION).https.onCall(async (data, 
       status: 'approved',
       walletCredited: false,
       externalId: paymentId,
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
-      paidAt: admin.firestore.FieldValue.serverTimestamp(),
+      createdAt: FieldValue.serverTimestamp(),
+      paidAt: FieldValue.serverTimestamp(),
     });
     tx.update(orderRef, {
       paymentStatus: 'paid',
       transactionId: paymentId,
-      paidAt: admin.firestore.FieldValue.serverTimestamp(),
+      paidAt: FieldValue.serverTimestamp(),
     });
     return { ok: true, already: false, paymentStatus: 'paid', id: paymentId };
   });
@@ -534,7 +535,7 @@ exports.generatePix = functions.region(REGION).https.onCall(async (data, context
     status: status === 'pending' ? 'pending' : (status || 'processing'),
     walletCredited: false,
     externalId: String(id),
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    createdAt: FieldValue.serverTimestamp(),
   });
   if (orderId) {
     await db.collection('orders').doc(orderId).update({
@@ -603,13 +604,13 @@ exports.checkPayment = functions.region(REGION).https.onCall(async (data, contex
       }
       tx.update(payRef, {
         status: 'approved',
-        paidAt: admin.firestore.FieldValue.serverTimestamp(),
+        paidAt: FieldValue.serverTimestamp(),
       });
       if (p.orderId) {
         tx.update(db.collection('orders').doc(p.orderId), {
           paymentStatus: 'paid',
           transactionId: String(id),
-          paidAt: admin.firestore.FieldValue.serverTimestamp(),
+          paidAt: FieldValue.serverTimestamp(),
         });
       }
       if (p.purpose === 'wallet_recharge' && p.userId && !p.walletCredited) {
@@ -680,14 +681,14 @@ exports.processCardPayment = functions.region(REGION).https.onCall(async (data, 
     installments,
     walletCredited: false,
     externalId: String(id),
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
-    ...(status === 'approved' ? { paidAt: admin.firestore.FieldValue.serverTimestamp() } : {}),
+    createdAt: FieldValue.serverTimestamp(),
+    ...(status === 'approved' ? { paidAt: FieldValue.serverTimestamp() } : {}),
   });
   if (status === 'approved') {
     await db.collection('orders').doc(orderId).update({
       paymentStatus: 'paid',
       transactionId: String(id),
-      paidAt: admin.firestore.FieldValue.serverTimestamp(),
+      paidAt: FieldValue.serverTimestamp(),
     });
   } else {
     await db.collection('orders').doc(orderId).update({
@@ -832,14 +833,14 @@ exports.switchProfileType = functions.region(REGION).https.onCall(async (data, c
   if (snap.exists && snap.data().type === 'admin') {
     throw httpsError('permission-denied', 'Perfil admin não pode ser alterado por esta operação');
   }
-  await ref.set({ type: next, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+  await ref.set({ type: next, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
   return { ok: true, type: next };
 });
 
 // Documentos de identidade enviados por callable autenticada. Nunca gerar URL bearer.
 const { createProviderDocuments, DocumentError } = require('./providerDocuments');
 function providerDocs() {
-  return createProviderDocuments({db,bucket:admin.storage().bucket(),now:()=>admin.firestore.FieldValue.serverTimestamp()});
+  return createProviderDocuments({db,bucket:admin.storage().bucket(),now:()=>FieldValue.serverTimestamp()});
 }
 async function documentOperation(action) {
   try { return await action(); }
@@ -890,7 +891,7 @@ exports.updateProviderRating = functions.firestore
     });
     if (clientId) {
       await db.collection('users').doc(clientId).set(
-        { xp: admin.firestore.FieldValue.increment(30) },
+        { xp: FieldValue.increment(30) },
         { merge: true },
       );
     }

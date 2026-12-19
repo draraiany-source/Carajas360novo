@@ -68,7 +68,11 @@ async function journey(){
   const product={storeId:store,name:'Produto QA',category:'outros',stock:2,price:10};
   await call('saveMarketplaceProduct',other,product,'PERMISSION_DENIED');pass('terceiro não cadastra produto de outra loja');
   const {productId}=await call('saveMarketplaceProduct',seller,product);
-  assert.ok(productId);assert.equal((await doc('products/'+productId)).stock.integerValue,'2');
+  assert.ok(productId);
+  const savedProduct=await doc('products/'+productId);
+  assert.equal(savedProduct.stock.integerValue,'2');
+  assert.ok(savedProduct.createdAt?.timestampValue,'Criação deve gravar timestamp Firestore');
+  assert.ok(savedProduct.updatedAt?.timestampValue,'Atualização deve gravar timestamp Firestore');
   assert.equal((await doc('stores/'+store)).totalProducts.integerValue,'1');pass('lojista cadastra produto e contador real');
   const orderInput={items:{[productId]:1},expectedTotalCents:1000,requestKey:'qa-'+suffix};
   await call('createMarketplaceOrder',null,orderInput,'UNAUTHENTICATED');pass('anônimo não compra');
