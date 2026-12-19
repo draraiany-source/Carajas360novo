@@ -42,7 +42,12 @@ echo "$result"
 pid="${result##*: }"
 [[ "$pid" =~ ^[0-9]+$ ]] || { echo "FAIL: PID inválido"; exit 1; }
 sleep 15
-kill -0 "$pid" || { echo "FAIL: app encerrou após abertura"; exit 1; }
+if ! kill -0 "$pid"; then
+  echo "FAIL: app encerrou após abertura; diagnóstico do simulador demo:"
+  xcrun simctl spawn "$device" log show --last 4m --style compact --predicate 'process == "Runner" OR (process == "SpringBoard" AND eventMessage CONTAINS "br.com.servicoconecta.qa")' 2>&1 | tail -100 || true
+  find "$HOME/Library/Logs/DiagnosticReports" -type f -name 'Runner*.ips' -mmin -10 -print -exec head -c 14000 {} \; 2>/dev/null || true
+  exit 1
+fi
 ps -p "$pid" -o comm= | grep -q '/Runner.app/Runner' || { echo "FAIL: processo não confirmado como Runner"; exit 1; }
 xcrun simctl io "$device" screenshot "$shot/launch.png"
 python3 - "$shot/launch.png" <<'PY'
