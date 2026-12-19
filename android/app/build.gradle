@@ -68,6 +68,10 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix ".qa"
+            versionNameSuffix "-qa"
+        }
         release {
             // Assinatura release só se houver keystore. A falha sem
             // key.properties é adiada para tasks de release (whenReady),

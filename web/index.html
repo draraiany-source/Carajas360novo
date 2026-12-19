@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="pt-BR">
 <head>
   <base href="$FLUTTER_BASE_HREF">
   <meta charset="UTF-8">
@@ -21,10 +21,10 @@
   </style>
 </head>
 <body>
-  <div id="loading">
+  <div id="loading" role="status" aria-live="polite">
     <img src="favicon.png" width="88" height="88" alt="Carajás 360" style="border-radius:22px"/>
     <h1>Carajás 360</h1>
-    <div class="spinner"></div>
+    <div class="spinner" aria-hidden="true"></div>
   </div>
   <script>
     // Evita TypeError do plugin flutter_tts quando speechSynthesis não existe
