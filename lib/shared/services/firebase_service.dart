@@ -980,15 +980,8 @@ class FS {
     }
   }
 
-  static Future<String> createCartOrder(Map<String, dynamic> data) async {
-    final doc = await _db.collection(Col.orders).add({
-      ...data,
-      'clientId': _uid,
-      'type': 'marketplace',
-      'status': 'pending',
-      'createdAt': FieldValue.serverTimestamp()
-    });
-    return doc.id;
+  static Future<Map<String, dynamic>> createCartOrder(Map<String, dynamic> data) async {
+    return CloudFn.call('createMarketplaceOrder', data);
   }
 
   static Future<void> createSupportTicket(String subject, String message) =>
@@ -1266,38 +1259,22 @@ class FS {
         (s) => s.docs.map((d) => StoreModel.fromMap(d.id, d.data())).toList());
   }
 
-  static Future<String?> saveProduct(ProductModel p) async {
-    if (_uid == null) return null;
-    if (p.id.isEmpty) {
-      final doc = await _db
-          .collection(Col.products)
-          .add({...p.toMap(), 'createdAt': FieldValue.serverTimestamp()});
-      await _db
-          .collection(Col.stores)
-          .doc(p.storeId)
-          .update({'totalProducts': FieldValue.increment(1)});
-      return doc.id;
-    }
-    await _db
-        .collection(Col.products)
-        .doc(p.id)
-        .set(p.toMap(), SetOptions(merge: true));
-    return p.id;
+  static Future<String?> saveProduct(ProductModel p, {int? expectedStock}) async {
+    if (_uid == null) throw StateError('Login obrigatório');
+    final result = await CloudFn.call('saveMarketplaceProduct', {
+      ...p.toMap(), 'productId': p.id, 'expectedStock': expectedStock,
+    });
+    return result['productId'] as String?;
   }
 
   static Future<void> removeProduct(String productId, String storeId) async {
-    await _db.collection(Col.products).doc(productId).delete();
-    await _db
-        .collection(Col.stores)
-        .doc(storeId)
-        .update({'totalProducts': FieldValue.increment(-1)});
+    await CloudFn.call('archiveMarketplaceProduct', {'productId': productId, 'storeId': storeId});
   }
 
-  /// Baixa o estoque após a venda (usado ao concluir o pedido).
-  static Future<void> decrementStock(String productId, int qty) => _db
-      .collection(Col.products)
-      .doc(productId)
-      .update({'stock': FieldValue.increment(-qty)});
+  /// Reservas e baixas de estoque pertencem ao backend transacional.
+  static Future<void> decrementStock(String productId, int qty) async {
+    throw StateError('Use a reserva de estoque do marketplace.');
+  }
 
   static Stream<List<ProductModel>> productsStream(
       {String? storeId, String? category}) {

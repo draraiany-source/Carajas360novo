@@ -96,7 +96,10 @@ async function run() {
   await expect('empresa cria loja',write(store,{ownerId:company.id},company.token));
   await expect('outro cria loja',write(store2,{ownerId:other.id},other.token));
   await expect('empresa não muda titular da loja',write(store,{ownerId:other.id},company.token,true),false);
-  await expect('empresa cria produto próprio',write(product,{storeId:'s-'+suffix,name:'Produto QA'},company.token));
+  await expect('empresa não cria produto diretamente',write(product,{storeId:'s-'+suffix,name:'Produto QA'},company.token),false);
+  await expect('produto fictício preparado pelo backend',write(product,{storeId:'s-'+suffix,name:'Produto QA',stock:2},'owner'));
+  await expect('empresa não altera estoque diretamente',write(product,{stock:999},company.token,true),false);
+  await expect('cliente não cria pedido marketplace diretamente',write('orders/mkt-'+suffix,{clientId:client.id,providerId:company.id,type:'marketplace',status:'pending',paymentStatus:'unpaid',price:1},client.token),false);
   await expect('empresa não move produto a loja alheia',write(product,{storeId:'s2-'+suffix},company.token,true),false);
   await expect('cliente cria sala com prestador',write(room,{participants:members},client.token));
   await expect('cliente envia mensagem',write(msg,{senderId:client.id,text:'Olá QA',read:false},client.token));

@@ -5,6 +5,7 @@ const {randomUUID,createHash} = require('node:crypto');
 const {isHealthCategory} = require('../ai/actions');
 const lifecycle = require('./lifecycle');
 const orderPolicy = require('../orderPolicy');
+const marketplace = require('../marketplace');
 const payments = require('../payments/adapter');
 const whatsapp = require('../integrations/whatsapp');
 
@@ -562,6 +563,11 @@ async function solicitarCancelamento(data, ctx) {
   if (blocked) return blocked;
   const found = await ownOrder(ctx, data.orderId);
   if (found.error) return found.error;
+  if(found.order.type==='marketplace') {
+    try { const result=await marketplace.service(ctx.db,()=>ctx.now().toISOString()).action(ctx.uid,{orderId:clip(data.orderId,80),action:'cancel',reason:data.reason},ctx.isAdmin);
+      return ok(result,'Pedido cancelado. Estoque liberado; nada foi cobrado.');
+    } catch(e) {if(e instanceof marketplace.MarketError)return fail(e.code,e.message);throw e;}
+  }
   const from = found.order.lifecycle || 'criada';
   if (from === 'cancelado' || from === 'avaliado' || from === 'concluido') {
     return fail('failed-precondition', 'Este pedido não pode mais ser cancelado por aqui.');
@@ -631,6 +637,7 @@ async function atualizarStatusPedido(data, ctx) {
   if (!lifecycle.STATES.includes(to)) return fail('invalid-argument', 'Estado desconhecido.');
   const found = await ownOrder(ctx, data.orderId);
   if (found.error) return found.error;
+  if(found.order.type==='marketplace')return fail('failed-precondition','Use as ações próprias do pedido de marketplace.');
   const from = found.order.lifecycle || 'criada';
   if (from === to) return ok({ already: true, lifecycle: to }, 'O pedido já está neste estado.');
   if (!lifecycle.canMove(from, to)) return fail('failed-precondition', 'Transição de status inválida.');
@@ -667,7 +674,7 @@ async function iniciarCobranca(data,ctx) {
     const order=await trx.get(`orders/${orderId}`),previous=await trx.get(`paymentIntents/${id}`);
     if(!order)return fail('not-found','Pedido não encontrado.');
     if(order.clientId!==ctx.uid)return fail('permission-denied','Só o cliente inicia cobrança.');
-    if(!['accepted','inProgress'].includes(order.status)||order.paymentStatus==='paid'||
+    if(order.type==='marketplace'||!['accepted','inProgress'].includes(order.status)||order.paymentStatus==='paid'||
        !Number.isFinite(Number(order.price))||Number(order.price)<=0)
       return fail('failed-precondition','Pedido não disponível para cobrança.');
     if(previous)return ok({already:true,intentId:id,approved:false,status:previous.status},'Intenção já registrada. Nada foi cobrado.');

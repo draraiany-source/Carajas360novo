@@ -127,16 +127,8 @@ service cloud.firestore {
 
     match /products/{productId} {
       allow read: if true;
-      allow create: if isAuth() &&
-        (ownsCompany(request.resource.data.get('companyId', '')) ||
-         get(/databases/$(database)/documents/stores/$(request.resource.data.storeId)).data.ownerId == uid() ||
-         isAdmin());
-      allow update: if isAdmin() || (isAuth() &&
-        get(/databases/$(database)/documents/stores/$(resource.data.storeId)).data.ownerId == uid() &&
-        request.resource.data.storeId == resource.data.storeId &&
-        request.resource.data.get('companyId', '') == resource.data.get('companyId', ''));
-      allow delete: if isAuth() &&
-        (get(/databases/$(database)/documents/stores/$(resource.data.storeId)).data.ownerId == uid() || isAdmin());
+      // Estoque, titularidade, preço e publicação exclusivamente via callable.
+      allow write: if false;
     }
 
     match /rentals/{rentalId} {
@@ -178,6 +170,8 @@ service cloud.firestore {
       allow create: if isAuth()
         && request.resource.data.clientId == uid()
         && request.resource.data.status == 'pending'
+        && request.resource.data.get('type', '') != 'marketplace'
+        && request.resource.data.get('category', '') != 'marketplace'
         && request.resource.data.get('payoutProcessed', false) == false
         && request.resource.data.get('paymentStatus', 'unpaid') in ['unpaid', 'pending']
         && !request.resource.data.keys().hasAny([
@@ -185,14 +179,14 @@ service cloud.firestore {
           'transactionId', 'cashbackGranted'
         ]);
       // Client/prestador só marcam review. Status/preço/repasse: Cloud Functions (Admin SDK).
-      allow update: if isAdmin() || (
+      allow update: if resource.data.get('type','') != 'marketplace' && request.resource.data.get('type','') != 'marketplace' && (isAdmin() || (
         isAuth() &&
         (resource.data.clientId == uid() || resource.data.providerId == uid()) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reviewed']) &&
         resource.data.status == 'completed' &&
         request.resource.data.reviewed == true
-      );
-      allow delete: if isAdmin();
+      ));
+      allow delete: if isAdmin() && resource.data.get('type','') != 'marketplace';
     }
 
     match /chatRooms/{roomId} {

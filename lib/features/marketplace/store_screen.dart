@@ -490,7 +490,9 @@ class _CatalogScreen extends StatelessWidget {
                     IconButton(
                       icon: const Icon(Icons.delete_outline_rounded,
                           size: 20, color: AppColors.error),
-                      onPressed: () => FS.removeProduct(p.id, store.id),
+                      onPressed: () async {
+                        try { await FS.removeProduct(p.id, store.id); } catch (_) { if (context.mounted) snack(context, 'Não foi possível arquivar o produto.', bg: AppColors.error); }
+                      },
                     ),
                   ]),
                 );
@@ -575,14 +577,21 @@ class _CatalogScreen extends StatelessWidget {
                         final v =
                             double.tryParse(price.text.replaceAll(',', '.')) ??
                                 0;
-                        if (name.text.trim().isEmpty || v <= 0) {
+                        if (name.text.trim().isEmpty || !v.isFinite || v <= 0) {
                           snack(ctx, 'Informe nome e preço válidos',
                               bg: AppColors.error);
                           return;
                         }
                         final pr =
                             double.tryParse(promo.text.replaceAll(',', '.'));
-                        await FS.saveProduct(ProductModel(
+                        final quantity = int.tryParse(stock.text.trim());
+                        if (quantity == null || quantity < 0 || (promo.text.trim().isNotEmpty &&
+                            (pr == null || !pr.isFinite || pr <= 0 || pr >= v))) {
+                          snack(ctx, 'Informe estoque e promoção válidos.', bg: AppColors.error);
+                          return;
+                        }
+                        try {
+                        final saved = await FS.saveProduct(ProductModel(
                           id: edit?.id ?? '',
                           storeId: store.id,
                           storeName: store.name,
@@ -595,10 +604,12 @@ class _CatalogScreen extends StatelessWidget {
                           price: v,
                           promoPrice:
                               (pr != null && pr > 0 && pr < v) ? pr : null,
-                          stock: int.tryParse(stock.text) ?? 0,
+                          stock: quantity,
                           createdAt: DateTime.now(),
-                        ));
+                        ), expectedStock: edit?.stock);
+                        if (saved == null) throw StateError('Produto não salvo');
                         if (ctx.mounted) Navigator.pop(ctx);
+                        } catch (_) { if (ctx.mounted) snack(ctx, 'Não foi possível salvar. Reabra o produto para atualizar o estoque.', bg: AppColors.error); }
                       },
                       style: ElevatedButton.styleFrom(
                           backgroundColor: AppColors.delivery,
