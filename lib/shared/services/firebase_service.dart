@@ -276,6 +276,7 @@ class FS {
     final data = u.toMap();
     if (!isNew) {
       data.remove('type');
+      data.remove('roles');
       data.remove('adminRole');
       data.remove('verified');
       data.remove('status');
@@ -550,7 +551,6 @@ class FS {
       'status': 'pending',
       'paymentStatus': 'unpaid',
       'payoutProcessed': false,
-      'payoutStatus': 'none',
       'createdAt': FieldValue.serverTimestamp()
     });
     return doc.id;
@@ -641,7 +641,11 @@ class FS {
   }
 
   static Future<String> getOrCreateRoom(String otherUserId) async {
-    final ids = [_uid ?? 'me', otherUserId]..sort();
+    final me = _uid;
+    if (me == null || otherUserId.isEmpty || otherUserId == me) {
+      throw StateError('Conversa exige dois usuários distintos e login.');
+    }
+    final ids = [me, otherUserId]..sort();
     final id = ids.join('_');
     await _db.collection(Col.chatRooms).doc(id).set(
         {'participants': ids, 'createdAt': FieldValue.serverTimestamp()},

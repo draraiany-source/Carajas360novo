@@ -23,6 +23,10 @@ function realIntegrationsAllowed(env) {
     !env.STORAGE_EMULATOR_HOST;
 }
 
+function realPushEnabled(env) {
+  return realIntegrationsAllowed(env) && env.PUSH_ENABLED === 'true';
+}
+
 function realPaymentsEnabled(env) {
   return realIntegrationsAllowed(env) && env.PAYMENTS_ENABLED === 'true';
 }
@@ -53,4 +57,4 @@ function assertSeedEnvironment(env) {
   return DEMO_PROJECT;
 }
 
-module.exports = { PROD_PROJECT, DEMO_PROJECT, projectId, realIntegrationsAllowed, realPaymentsEnabled, aiEnvironment, assertSeedEnvironment };
+module.exports = { PROD_PROJECT, DEMO_PROJECT, projectId, realIntegrationsAllowed, realPaymentsEnabled, realPushEnabled, aiEnvironment, assertSeedEnvironment };

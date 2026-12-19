@@ -9,7 +9,7 @@ const functions = require('firebase-functions');
 const admin = require('firebase-admin');
 const axios = require('axios');
 const policy = require('./orderPolicy');
-const { realPaymentsEnabled, realIntegrationsAllowed } = require('./environmentPolicy');
+const { realPaymentsEnabled, realIntegrationsAllowed, realPushEnabled } = require('./environmentPolicy');
 const tia = require('./ai/handlers');
 
 admin.initializeApp();
@@ -735,6 +735,7 @@ exports.switchProfileType = functions.region(REGION).https.onCall(async (data, c
 exports.sendPushNotification = functions.firestore
   .document('notifications/{notifId}')
   .onCreate(async (snap) => {
+    if (!realPushEnabled(process.env)) return null;
     const { userId, title, body } = snap.data();
     const userDoc = await db.collection('users').doc(userId).get();
     const fcmToken = userDoc.data()?.fcmToken;

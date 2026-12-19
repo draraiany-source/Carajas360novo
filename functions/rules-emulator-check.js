@@ -1,0 +1,112 @@
+'use strict';
+// Real REST calls to local Auth and Firestore emulators only. No SDK or cloud keys.
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const project = 'demo-carajas360';
+const authOrigin = 'http://127.0.0.1:9099';
+const dbOrigin = 'http://127.0.0.1:8080';
+const base = dbOrigin + '/v1/projects/' + project + '/databases/(default)/documents/';
+const suffix = randomUUID().slice(0, 8);
+let passed = 0;
+
+function safety(env) {
+  if (env.RUN_RULES_EMULATOR !== '1' ||
+      env.FIRESTORE_EMULATOR_HOST !== '127.0.0.1:8080' ||
+      env.FIREBASE_AUTH_EMULATOR_HOST !== '127.0.0.1:9099' ||
+      env.GCLOUD_PROJECT !== project ||
+      (env.GOOGLE_CLOUD_PROJECT && env.GOOGLE_CLOUD_PROJECT !== project) ||
+      env.FIREBASE_CONFIG)
+    throw Error('Recusado: use somente os emuladores locais e o projeto demo-carajas360.');
+}
+function value(v) {
+  if (Array.isArray(v)) return {arrayValue:{values:v.map(value)}};
+  if (typeof v === 'boolean') return {booleanValue:v};
+  if (typeof v === 'number') return Number.isInteger(v) ? {integerValue:String(v)} : {doubleValue:v};
+  if (typeof v === 'string') return {stringValue:v};
+  if (v === null) return {nullValue:null};
+  throw Error('Tipo de fixture não suportado');
+}
+async function request(url, method, token, body) {
+  return fetch(url, {method, redirect:'error', signal:AbortSignal.timeout(5000),
+    headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},
+    ...(body?{body:JSON.stringify(body)}:{})});
+}
+async function account(role) {
+  const response = await request(authOrigin + '/identitytoolkit.googleapis.com/v1/accounts:signUp?key=fake-api-key','POST',null,
+    {email:role+'-'+suffix+'@example.test',password:'Qa-only-123!',returnSecureToken:true});
+  assert.equal(response.status,200,'signup emulator');
+  const data=await response.json();
+  return {id:data.localId,token:data.idToken};
+}
+async function write(path, data, token, update=false) {
+  const query = update ? '?' + Object.keys(data).map(k=>'updateMask.fieldPaths='+encodeURIComponent(k)).join('&') : '';
+  return request(base+path+query,'PATCH',token,{fields:Object.fromEntries(Object.entries(data).map(([k,v])=>[k,value(v)]))});
+}
+async function expect(label, task, allowed=true) {
+  const r=await task;
+  const result=await r.text();
+  if (allowed) assert.ok(r.ok,label+' HTTP '+r.status+' '+result.slice(0,200));
+  else assert.equal(r.status,403,label+' deve ser PERMISSION_DENIED: '+result.slice(0,200));
+  passed++;
+  console.log('PASS',label);
+}
+async function run() {
+  safety(process.env);
+  const [client,provider,company,other,admin]=await Promise.all(['client','provider','company','other','admin'].map(account));
+  const u=a=>'users/'+a.id;
+  const co='companies/co-'+suffix, co2='companies/co2-'+suffix;
+  const ct='contracts/ct-'+suffix, store='stores/s-'+suffix, store2='stores/s2-'+suffix;
+  const product='products/p-'+suffix, order='orders/o-'+suffix, appt='appointments/a-'+suffix;
+  const profile='providers/'+provider.id, review='reviews/o-'+suffix+'_'+client.id;
+  const members=[client.id,provider.id].sort(), room='chatRooms/'+members.join('_');
+  const msg=room+'/messages/m-'+suffix;
+  await expect('cliente cadastra próprio perfil',write(u(client),{type:'client',name:'Cliente QA'},client.token));
+  await expect('prestador não pode forjar verificação no cadastro',write(u(provider),{type:'provider',verified:true},provider.token),false);
+  await expect('prestador cadastra perfil',write(u(provider),{type:'provider',name:'Prestador QA'},provider.token));
+  await expect('empresa cadastra perfil',write(u(company),{type:'company',name:'Empresa QA'},company.token));
+  await expect('terceiro não pode cadastrar admin',write(u(other),{type:'admin'},other.token),false);
+  await expect('terceiro não pode criar role admin',write(u(other),{type:'client',roles:['admin']},other.token),false);
+  await expect('terceiro não pode criar plano pago',write(u(other),{type:'client',plan:'premium'},other.token),false);
+  await expect('outro cliente cadastra perfil',write(u(other),{type:'client',name:'Outro QA'},other.token));
+  await expect('admin fictício preparado por emulador',write(u(admin),{type:'admin',name:'Admin QA'},'owner'));
+  await expect('cliente lê próprio perfil',request(base+u(client),'GET',client.token));
+  await expect('cliente não lê outro cadastro',request(base+u(provider),'GET',client.token),false);
+  await expect('admin lê cadastro',request(base+u(provider),'GET',admin.token));
+  await expect('cliente não eleva tipo',write(u(client),{type:'admin'},client.token,true),false);
+  await expect('prestador não forja registro profissional',write(profile,{userId:provider.id,registrationVerified:true},provider.token),false);
+  await expect('prestador não forja avaliação',write(profile,{userId:provider.id,rating:5},provider.token),false);
+  await expect('prestador cria perfil pendente',write(profile,{userId:provider.id,verified:false,active:false,rating:0,totalReviews:0},provider.token));
+  await expect('prestador não aprova cadastro',write(profile,{verified:true,active:true},provider.token,true),false);
+  await expect('admin aprova cadastro',write(profile,{verified:true,active:true},admin.token,true));
+  await expect('empresa cria cadastro',write(co,{ownerId:company.id,verified:false,plan:'free'},company.token));
+  await expect('outra empresa fictícia criada',write(co2,{ownerId:other.id,verified:false},other.token));
+  await expect('empresa cria contrato próprio',write(ct,{companyId:'co-'+suffix,title:'Contrato QA'},company.token));
+  await expect('outra empresa não sequestra contrato',write(ct,{companyId:'co2-'+suffix},other.token,true),false);
+  await expect('empresa não transfere contrato',write(ct,{companyId:'co2-'+suffix},company.token,true),false);
+  await expect('empresa edita próprio contrato',write(ct,{title:'Contrato atualizado'},company.token,true));
+  await expect('empresa cria loja',write(store,{ownerId:company.id},company.token));
+  await expect('outro cria loja',write(store2,{ownerId:other.id},other.token));
+  await expect('empresa não muda titular da loja',write(store,{ownerId:other.id},company.token,true),false);
+  await expect('empresa cria produto próprio',write(product,{storeId:'s-'+suffix,name:'Produto QA'},company.token));
+  await expect('empresa não move produto a loja alheia',write(product,{storeId:'s2-'+suffix},company.token,true),false);
+  await expect('cliente cria sala com prestador',write(room,{participants:members},client.token));
+  await expect('cliente envia mensagem',write(msg,{senderId:client.id,text:'Olá QA',read:false},client.token));
+  await expect('prestador lê mensagem',request(base+msg,'GET',provider.token));
+  await expect('terceiro não lê conversa',request(base+msg,'GET',other.token),false);
+  await expect('admin não lê conversa sem participação',request(base+msg,'GET',admin.token),false);
+  await expect('participante não inclui terceiro',write(room,{participants:[...members,other.id]},client.token,true),false);
+  await expect('participante atualiza indicador próprio',write(room,{['typing_'+client.id]:true},client.token,true));
+  await expect('participante não falsifica indicador alheio',write(room,{['typing_'+provider.id]:true},client.token,true),false);
+  await expect('cliente cria pedido sem campo proibido',write(order,{clientId:client.id,providerId:provider.id,status:'pending',paymentStatus:'unpaid',payoutProcessed:false,price:100},client.token));
+  await expect('cliente não altera pagamento',write(order,{paymentStatus:'paid'},client.token,true),false);
+  await expect('terceiro não lê pedido',request(base+order,'GET',other.token),false);
+  await expect('cliente cria agendamento',write(appt,{clientId:client.id,providerId:provider.id,status:'requested'},client.token));
+  await expect('cliente não transfere agendamento',write(appt,{providerId:other.id},client.token,true),false);
+  await expect('cliente cancela agendamento',write(appt,{status:'cancelled'},client.token,true));
+  await expect('pedido concluído fictício via seed admin',write(order,{status:'completed'},'owner',true));
+  await expect('cliente não avalia prestador errado',write(review,{orderId:'o-'+suffix,clientId:client.id,providerId:other.id,stars:5},client.token),false);
+  await expect('cliente avalia prestador correto',write(review,{orderId:'o-'+suffix,clientId:client.id,providerId:provider.id,stars:5},client.token));
+  console.log('Concluído:',passed,'verificações reais HTTP em projeto demo.');
+}
+if (require.main===module) run().catch(e=>{console.error(e.message);process.exitCode=1;});
+module.exports={safety};

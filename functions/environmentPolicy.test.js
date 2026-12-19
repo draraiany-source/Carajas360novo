@@ -40,3 +40,17 @@ test('processo de seed recusa produção antes de carregar Firebase SDK', () => 
   assert.equal(r.status,1);
   assert.match(r.stderr,/Semente recusada: projeto não é demo/);
 });
+
+test('push real exige projeto oficial e opt-in independente', () => {
+  assert.equal(p.realPushEnabled({...prod,PUSH_ENABLED:'true'}),true);
+  assert.equal(p.realPushEnabled(prod),false);
+  assert.equal(p.realPushEnabled({...prod,PUSH_ENABLED:'true',APP_ENV:'homolog'}),false);
+  assert.equal(p.realPushEnabled({...prod,PUSH_ENABLED:'true',FUNCTIONS_EMULATOR:'true'}),false);
+});
+const {safety}=require('./rules-emulator-check');
+const local = {RUN_RULES_EMULATOR:'1',FIRESTORE_EMULATOR_HOST:'127.0.0.1:8080',FIREBASE_AUTH_EMULATOR_HOST:'127.0.0.1:9099',GCLOUD_PROJECT:p.DEMO_PROJECT};
+test('matriz exige projeto demo e ambos os emuladores locais', () => {
+  assert.doesNotThrow(()=>safety(local));
+  for(const overrides of [{RUN_RULES_EMULATOR:'0'},{GCLOUD_PROJECT:p.PROD_PROJECT},{FIRESTORE_EMULATOR_HOST:'remote:8080'},{FIREBASE_AUTH_EMULATOR_HOST:undefined},{GOOGLE_CLOUD_PROJECT:p.PROD_PROJECT},{FIREBASE_CONFIG:'{}'}])
+    assert.throws(()=>safety({...local,...overrides}),/Recusado/);
+});
