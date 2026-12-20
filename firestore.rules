@@ -82,6 +82,9 @@ service cloud.firestore {
       match /submissions/{submissionId} {
         allow read: if isOwner(providerId) || isAdmin();
         allow write: if false;
+        match /privateDocumentChunks/{chunkId} {
+          allow read, write: if false; // Somente callable autenticada via Admin SDK.
+        }
       }
     }
 

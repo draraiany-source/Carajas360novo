@@ -1,0 +1,31 @@
+name: Carajás 360 - privacidade documental
+on:
+  pull_request:
+    branches: [review/marketplace-qa-20261219]
+    types: [opened, reopened, synchronize]
+permissions:
+  contents: read
+concurrency:
+  group: carajas-provider-docs-qa-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+jobs:
+  documents:
+    if: github.event.repository.private == false && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'review/provider-docs-qa-20261220'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout revisão exata
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Java para Firebase emulado
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d "${JAVA_HOME_21_X64:-}"
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
+      - name: Documentos fictícios no Auth Firestore Functions e Storage demo
+        shell: bash
+        run: bash tool/qa_provider_documents.sh

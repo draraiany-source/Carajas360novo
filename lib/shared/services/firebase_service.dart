@@ -544,8 +544,15 @@ class FS {
             path == 'provider-private/$providerId/$submissionId/$kind.$ext')) {
       throw StateError('Arquivo inválido.');
     }
-    final data = await FirebaseStorage.instance.ref(path).getData(2500000);
-    if (data == null || data.isEmpty) throw StateError('Arquivo indisponível.');
+    final result = await CloudFn.call('readProviderDocument', {
+      'providerId': providerId, 'submissionId': submissionId, 'kind': kind,
+    });
+    final encoded = result['base64'];
+    if (encoded is! String || encoded.length > 3333336) {
+      throw StateError('Arquivo inválido.');
+    }
+    final data = base64Decode(encoded);
+    if (data.isEmpty || data.length > 2500000) throw StateError('Arquivo indisponível.');
     return data;
   }
 

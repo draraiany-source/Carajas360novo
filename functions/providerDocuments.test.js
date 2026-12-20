@@ -1,13 +1,13 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {createProviderDocuments,MAX_BYTES,image}=require('./providerDocuments');
+const {createProviderDocuments,MAX_BYTES,CHUNK_BYTES,image}=require('./providerDocuments');
 const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR7sAAAAASUVORK5CYII=';
 const payload={documentBase64:png,selfieBase64:png,certificates:['Curso QA']};
 const decision={providerId:'seller',submissionId:'submission-1',decision:'approved'};
 function fixture(){
   const docs=new Map([['providers/seller',{userId:'seller',verified:false,active:false,registrationVerified:false}]]);
-  const objects=new Map(); let counter=0, broken='';
+  let counter=0, broken=false;
   const clone=v=>structuredClone(v);
   const snap=(map,path)=>({exists:map.has(path),data:()=>clone(map.get(path))});
   const db={
@@ -16,32 +16,22 @@ function fixture(){
       const staged=new Map(docs);let wrote=false;
       const tx={
         async get(ref){assert.equal(wrote,false,'reads before writes');return snap(staged,ref.path)},
-        set(ref,v,opts={}){wrote=true;staged.set(ref.path,opts.merge?{...staged.get(ref.path),...clone(v)}:clone(v));}
+        set(ref,v,opts={}){wrote=true;if(broken&&ref.path.includes('/privateDocumentChunks/selfie_'))throw Error('simulated upload failure');staged.set(ref.path,opts.merge?{...staged.get(ref.path),...clone(v)}:clone(v));}
       };
       const result=await fn(tx);docs.clear();for(const [k,v] of staged)docs.set(k,v);return result;
     }
   };
-  const bucket={file:path=>({
-    async save(bytes,opts){
-      if(path.includes(broken)&&broken)throw Error('simulated upload failure');
-      assert.equal(opts.preconditionOpts.ifGenerationMatch,0);
-      assert.equal(opts.metadata.cacheControl,'private, no-store');
-      assert.ok(!opts.metadata.metadata?.firebaseStorageDownloadTokens);
-      if(objects.has(path))throw Error('existing file');
-      objects.set(path,{bytes:Buffer.from(bytes),meta:{...opts.metadata,size:bytes.length}});
-    },
-    async delete(){objects.delete(path);},
-    async getMetadata(){if(!objects.has(path))throw Error('missing');return [objects.get(path).meta];}
-  })};
-  const api=createProviderDocuments({db,bucket,now:()=>12345,idFactory:()=> 'submission-'+ ++counter});
-  return {docs,objects,api,breakUpload:()=>broken='/selfie.'};
+  const api=createProviderDocuments({db,now:()=>12345,idFactory:()=> 'submission-'+ ++counter});
+  const objects={get size(){return [...docs.keys()].filter(k=>k.includes('/privateDocumentChunks/')).length;}};
+  return {docs,objects,api,breakUpload:()=>broken=true};
+
 }
 const denied=(promise,code)=>assert.rejects(promise,e=>e.code===code);
-test('submissão cria dois objetos sem token e mantém perfil público sem referências',async()=>{
+test('submissão cria dois fragmentos privados e mantém perfil público sem referências',async()=>{
   const f=fixture();let r=await f.api.submit('seller',payload);
   assert.deepEqual(r,{ok:true,submissionId:'submission-1',status:'pending'});
   assert.equal(f.objects.size,2);
-  for(const v of f.objects.values())assert.deepEqual(v.bytes,Buffer.from(png,'base64'));
+  for(const [k,v] of f.docs)if(k.includes('/privateDocumentChunks/'))assert.deepEqual(Buffer.from(v.bytes),Buffer.from(png,'base64'));
   const d=f.docs.get('providerDocuments/seller');
   assert.equal(d.files.document.path,'provider-private/seller/submission-1/document.png');
   assert.equal(d.files.selfie.path,'provider-private/seller/submission-1/selfie.png');
@@ -78,12 +68,13 @@ test('admin não aprova sem envio ou versão correta',async()=>{
   const f=fixture();await denied(f.api.review('admin',true,decision),'failed-precondition');
   await f.api.submit('seller',payload);await denied(f.api.review('admin',true,{...decision,submissionId:'wrong'}),'failed-precondition');
 });
-test('admin não aprova se arquivo faltar, tamanho divergir ou tiver token',async()=>{
-  for(const invalid of ['missing','size','token']){
-    const f=fixture();await f.api.submit('seller',payload);const k='provider-private/seller/submission-1/selfie.png';
-    if(invalid==='missing')f.objects.delete(k);
-    if(invalid==='size')f.objects.get(k).meta.size++;
-    if(invalid==='token')f.objects.get(k).meta.metadata={firebaseStorageDownloadTokens:'fake'};
+test('admin não aprova fragmento ausente, tamanho alterado ou conteúdo alterado',async()=>{
+  for(const invalid of ['missing','size','hash']){
+    const f=fixture();await f.api.submit('seller',payload);
+    const k='providerDocuments/seller/submissions/submission-1/privateDocumentChunks/selfie_0';
+    if(invalid==='missing')f.docs.delete(k);
+    if(invalid==='size')f.docs.get(k).bytes=new Uint8Array(12);
+    if(invalid==='hash')f.docs.get(k).bytes[10]^=1;
     await denied(f.api.review('admin',true,decision),'failed-precondition');
     assert.equal(f.docs.get('providers/seller').active,false);
   }
@@ -113,4 +104,28 @@ test('recusa exige motivo e permite novo envio sem alterar anterior até reanál
   assert.equal(f.objects.size,4);
   assert.equal(f.docs.get('providerDocuments/seller/submissions/submission-1').status,'rejected');
   assert.equal(f.docs.get('providerDocuments/seller/submissions/submission-2').status,'pending');
+});
+
+test('leitura autenticada somente pelo titular ou administrador',async()=>{
+ const f=fixture();await f.api.submit('seller',payload);
+ const input={providerId:'seller',submissionId:'submission-1',kind:'document'};
+ await denied(f.api.read('other',false,input),'permission-denied');
+ assert.deepEqual(await f.api.read('seller',false,input),{base64:png});
+ assert.deepEqual(await f.api.read('admin',true,input),{base64:png});
+ await denied(f.api.read('seller',false,{...input,kind:'../selfie'}),'failed-precondition');
+});
+test('imagem maior que um fragmento é remontada com integridade',async()=>{
+ const bytes=Buffer.alloc(CHUNK_BYTES+25);Buffer.from(png,'base64').copy(bytes);
+ const f=fixture(), encoded=bytes.toString('base64');
+ await f.api.submit('seller',{...payload,documentBase64:encoded});
+ assert.equal(f.objects.size,3);
+ assert.deepEqual(await f.api.read('seller',false,{providerId:'seller',submissionId:'submission-1',kind:'document'}),{base64:encoded});
+});
+test('registro legado sem formato seguro não é lido nem aprovado',async()=>{
+ const f=fixture();await f.api.submit('seller',payload);
+ const cur=f.docs.get('providerDocuments/seller'),history=f.docs.get('providerDocuments/seller/submissions/submission-1');
+ delete cur.files.document.storage;delete history.files.document.storage;
+ await denied(f.api.read('seller',false,{providerId:'seller',submissionId:'submission-1',kind:'document'}),'failed-precondition');
+ await denied(f.api.review('admin',true,decision),'failed-precondition');
+ assert.equal(cur.status,'pending');
 });

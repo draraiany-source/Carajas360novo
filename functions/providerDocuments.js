@@ -1,5 +1,5 @@
 'use strict';
-const {randomUUID} = require('node:crypto');
+const {randomUUID,createHash} = require('node:crypto');
 const MAX_BYTES = 2500000;
 class DocumentError extends Error {
   constructor(code,message) { super(message); this.code=code; }
@@ -30,43 +30,69 @@ function labels(input) {
     fail('invalid-argument','Lista de certificados inválida.');
   return input.map(x=>x.trim());
 }
+const CHUNK_BYTES=480000;
+const FORMAT='private-firestore-v1';
+const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 function pending(snap){ return snap.exists && snap.data().status!=='rejected'; }
-function createProviderDocuments({db,bucket,now,idFactory=randomUUID}) {
+function base(uid,sid){return 'providerDocuments/'+uid+'/submissions/'+sid;}
+function chunkPath(uid,sid,kind,i){return base(uid,sid)+'/privateDocumentChunks/'+kind+'_'+i;}
+function createProviderDocuments({db,now,idFactory=randomUUID}) {
+  async function load(uid,sid,kind,record,get) {
+    const f=record?.files?.[kind];
+    if(!['document','selfie'].includes(kind)||!f||f.storage!==FORMAT||
+       !['jpg','png','webp'].some(ext=>f.path==='provider-private/'+uid+'/'+sid+'/'+kind+'.'+ext)||
+       !Number.isInteger(f.size)||f.size<12||f.size>MAX_BYTES||
+       f.chunks!==Math.ceil(f.size/CHUNK_BYTES)||! /^[a-f0-9]{64}$/.test(f.sha256))
+      fail('failed-precondition','Arquivo legado ou inválido; exige revisão segura.');
+    const parts=[];
+    for(let i=0;i<f.chunks;i++){
+      const snap=await get(db.doc(chunkPath(uid,sid,kind,i)));
+      if(!snap.exists||!(snap.data().bytes instanceof Uint8Array))
+        fail('failed-precondition','Fragmento não disponível.');
+      const bytes=Buffer.from(snap.data().bytes);
+      if(bytes.length!==Math.min(CHUNK_BYTES,f.size-i*CHUNK_BYTES))
+        fail('failed-precondition','Tamanho do fragmento inválido.');
+      parts.push(bytes);
+    }
+    const bytes=Buffer.concat(parts);
+    if(digest(bytes)!==f.sha256||image(bytes.toString('base64')).type!==f.contentType)
+      fail('failed-precondition','Integridade do arquivo inválida.');
+    return bytes;
+  }
   async function submit(uid,data) {
     uid=safeId(uid);
     const doc=image(data?.documentBase64), selfie=image(data?.selfieBase64), certificates=labels(data?.certificates);
     const profile=db.doc('providers/'+uid), privateRef=db.doc('providerDocuments/'+uid);
-    const existing=await profile.get(), previous=await privateRef.get();
-    if(!existing.exists || existing.data().userId!==uid) fail('failed-precondition','Crie seu perfil de prestador primeiro.');
-    if(pending(previous)) fail('failed-precondition','Já existe documentação em análise ou aprovada.');
-    const submissionId=safeId(idFactory());
-    const prefix='provider-private/'+uid+'/'+submissionId+'/';
-    const uploaded=[];
-    const files={};
-    try {
-      for(const [kind,img] of Object.entries({document:doc,selfie})) {
-        const path=prefix+kind+'.'+img.ext, file=bucket.file(path);
-        await file.save(img.bytes,{resumable:false,validation:'crc32c',
-          preconditionOpts:{ifGenerationMatch:0},
-          metadata:{contentType:img.type,cacheControl:'private, no-store'}});
-        uploaded.push(file);
-        files[kind]={path,contentType:img.type,size:img.bytes.length};
-      }
-    } catch(e) {
-      await Promise.allSettled(uploaded.map(f=>f.delete({ignoreNotFound:true})));
-      throw e;
+    const submissionId=safeId(idFactory()), history=db.doc(base(uid,submissionId));
+    const files={}, chunks=[];
+    for(const [kind,img] of Object.entries({document:doc,selfie})) {
+      const count=Math.ceil(img.bytes.length/CHUNK_BYTES);
+      files[kind]={path:'provider-private/'+uid+'/'+submissionId+'/'+kind+'.'+img.ext,
+        contentType:img.type,size:img.bytes.length,storage:FORMAT,chunks:count,sha256:digest(img.bytes)};
+      for(let i=0;i<count;i++)chunks.push([db.doc(chunkPath(uid,submissionId,kind,i)),
+        {bytes:img.bytes.subarray(i*CHUNK_BYTES,(i+1)*CHUNK_BYTES)}]);
     }
-    // Never delete uploaded files after an ambiguous transaction outcome.
-    // Concurrent submissions cannot replace pending/approved records; orphan cleanup is separate.
+    // Files and metadata are committed together. No object Storage URLs or orphan uploads.
     await db.runTransaction(async tx=>{
-      const p=await tx.get(profile), prev=await tx.get(privateRef);
-      if(!p.exists||p.data().userId!==uid||pending(prev)) fail('failed-precondition','Perfil ou envio já alterado.');
+      const p=await tx.get(profile), prev=await tx.get(privateRef), h=await tx.get(history);
+      if(!p.exists||p.data().userId!==uid) fail('failed-precondition','Crie seu perfil de prestador primeiro.');
+      if(pending(prev)||h.exists) fail('failed-precondition','Já existe documentação em análise ou aprovada.');
       const record={userId:uid,submissionId,status:'pending',files,certificates,submittedAt:now()};
+      for(const [ref,value] of chunks)tx.set(ref,value);
       tx.set(privateRef,record);
-      tx.set(db.doc('providerDocuments/'+uid+'/submissions/'+submissionId),record);
+      tx.set(history,record);
       tx.set(profile,{verified:false,active:false,registrationVerified:false},{merge:true});
     });
     return {ok:true,submissionId,status:'pending'};
+  }
+  async function read(caller,authorized,data) {
+    caller=safeId(caller);
+    const uid=safeId(data?.providerId), sid=safeId(data?.submissionId), kind=data?.kind;
+    if(caller!==uid&&!authorized) fail('permission-denied','Documento privado.');
+    const snap=await db.doc(base(uid,sid)).get();
+    if(!snap.exists)fail('failed-precondition','Envio não encontrado.');
+    const bytes=await load(uid,sid,kind,snap.data(),ref=>ref.get());
+    return {base64:bytes.toString('base64')};
   }
   async function review(adminUid,authorized,data) {
     if(!authorized) fail('permission-denied','Somente administrador pode analisar documentos.');
@@ -76,27 +102,19 @@ function createProviderDocuments({db,bucket,now,idFactory=randomUUID}) {
     if(!['approved','rejected'].includes(decision)||reason.length>500||
       (decision==='rejected'&&reason.length<5)) fail('invalid-argument','Decisão inválida ou motivo de recusa ausente.');
     const ref=db.doc('providerDocuments/'+uid), profile=db.doc('providers/'+uid);
-    const before=await ref.get();
-    if(!before.exists||before.data().status!=='pending'||before.data().submissionId!==submissionId)
-      fail('failed-precondition','Envio pendente não encontrado ou já alterado.');
-    if(decision==='approved') {
-      const prefix='provider-private/'+uid+'/'+submissionId+'/';
-      for(const kind of ['document','selfie']) {
-        const f=before.data().files?.[kind];
-        if(!f||typeof f.path!=='string'||!['jpg','png','webp'].some(ext=>f.path===prefix+kind+'.'+ext))
-          fail('failed-precondition','Documento ausente ou inválido.');
-        let meta;
-        try { [meta]=await bucket.file(f.path).getMetadata(); }
-        catch(_) { fail('failed-precondition','Arquivo não disponível para análise.'); }
-        if(Number(meta.size)!==f.size||Number(meta.size)>MAX_BYTES||
-           meta.contentType!==f.contentType||meta.metadata?.firebaseStorageDownloadTokens)
-          fail('failed-precondition','Arquivo inválido ou não privado.');
-      }
-    }
     await db.runTransaction(async tx=>{
       const current=await tx.get(ref), p=await tx.get(profile);
       if(!p.exists||!current.exists||current.data().status!=='pending'||current.data().submissionId!==submissionId)
         fail('failed-precondition','Recarregue a análise: envio alterado.');
+      if(decision==='approved'){
+        const history=await tx.get(db.doc(base(uid,submissionId)));
+        if(!history.exists)fail('failed-precondition','Histórico ausente.');
+        for(const kind of ['document','selfie']){
+          if(['path','size','contentType','storage','chunks','sha256'].some(k=>current.data().files?.[kind]?.[k]!==history.data().files?.[kind]?.[k]))
+            fail('failed-precondition','Referência divergente.');
+          await load(uid,submissionId,kind,history.data(),r=>tx.get(r));
+        }
+      }
       const result={status:decision,reviewedBy:adminUid,reviewedAt:now(),reason};
       tx.set(ref,result,{merge:true});
       tx.set(db.doc('providerDocuments/'+uid+'/submissions/'+submissionId),result,{merge:true});
@@ -105,6 +123,6 @@ function createProviderDocuments({db,bucket,now,idFactory=randomUUID}) {
     });
     return {ok:true,status:decision};
   }
-  return {submit,review};
+  return {submit,read,review};
 }
-module.exports={createProviderDocuments,DocumentError,MAX_BYTES,image};
+module.exports={createProviderDocuments,DocumentError,MAX_BYTES,CHUNK_BYTES,image};

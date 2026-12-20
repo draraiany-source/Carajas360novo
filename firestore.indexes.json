@@ -425,5 +425,5 @@
       ]
     }
   ],
-  "fieldOverrides": []
+  "fieldOverrides": [{"collectionGroup":"privateDocumentChunks","fieldPath":"bytes","indexes":[]}]
 }
