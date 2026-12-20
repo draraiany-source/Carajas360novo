@@ -660,8 +660,9 @@ class _LoginState extends State<LoginScreen>
                                                         strokeWidth: 2))
                                             : const Text('Entrar'))),
                                 const SizedBox(height: 8),
-                                Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
+                                Wrap(
+                                    alignment: WrapAlignment.center,
+                                    crossAxisAlignment: WrapCrossAlignment.center,
                                     children: [
                                       const Text('Não tem conta? ',
                                           style: TextStyle(

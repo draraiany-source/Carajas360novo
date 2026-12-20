@@ -53,6 +53,9 @@ if flutter pub get --enforce-lockfile; then
     if [[ -f build/app/outputs/flutter-apk/app-debug.apk ]]; then
       sha256sum build/app/outputs/flutter-apk/app-debug.apk
       run_check "Manifesto compilado APK QA" python3 tool/verify_android_apk.py build/app/outputs/flutter-apk/app-debug.apk
+      if [[ "$failures" -eq 0 ]]; then
+        run_check "Abertura APK no Android emulado" npx --yes --package firebase-tools@14.22.0 firebase emulators:exec --only auth,firestore --project demo-carajas360 'bash tool/smoke_android_launch.sh'
+      fi
     else
       echo "BLOCKED: APK ausente; manifesto não inspecionado"; failures=$((failures+1))
     fi

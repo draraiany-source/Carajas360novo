@@ -77,9 +77,27 @@ void main() {
     expect(auth.currentUser, isNull);
     expect(find.byType(LoginScreen), findsOneWidget);
     debugPrint('PASS_BROWSER: senha incorreta rejeitada na interface.');
+    // Não tocar através do SnackBar nem com o botão fora da área visível.
+    final wrong = find.text('E-mail ou senha incorretos.');
+    final snackUntil = DateTime.now().add(const Duration(seconds: 15));
+    while (wrong.evaluate().isNotEmpty && DateTime.now().isBefore(snackUntil)) {
+      await tester.pump(const Duration(milliseconds: 250));
+    }
+    expect(wrong, findsNothing, reason: 'Mensagem anterior precisa desaparecer.');
+    await tester.ensureVisible(passField);
     await tester.enterText(passField, pass);
-    await tester.ensureVisible(find.widgetWithText(ElevatedButton,'Entrar'));
-    await tester.tap(find.widgetWithText(ElevatedButton,'Entrar'));
+    final enter = find.widgetWithText(ElevatedButton,'Entrar');
+    await tester.ensureVisible(enter);
+    await tester.pumpAndSettle();
+    expect(enter.hitTestable(), findsOneWidget, reason: 'Botão de login deve receber toque.');
+    await tester.tap(enter);
+    final authUntil = DateTime.now().add(const Duration(seconds: 30));
+    while (auth.currentUser == null && DateTime.now().isBefore(authUntil)) {
+      await tester.pump(const Duration(milliseconds: 200));
+      final error = tester.takeException();
+      if (error != null) fail('Erro Flutter após login: $error');
+    }
+    expect(auth.currentUser?.uid, uid, reason: 'Credencial correta precisa autenticar antes da navegação.');
     await waitFor(tester, find.byType(app.MainNav));
     expect(auth.currentUser?.uid, uid);
     final profile = await FirebaseFirestore.instance.collection('users').doc(uid).get();

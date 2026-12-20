@@ -7,7 +7,8 @@ permissions:
   contents: read
 concurrency:
   group: carajas-qa-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  # Preserva a evidência da execução anterior; a revisão nova aguarda sua vez.
+  cancel-in-progress: false
 jobs:
   validate:
     # Somente repositório público e a revisão já autorizada. Não usar runner pago.
