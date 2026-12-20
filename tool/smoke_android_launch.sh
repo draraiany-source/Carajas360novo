@@ -25,9 +25,18 @@ manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
 avdmanager="$sdk/cmdline-tools/latest/bin/avdmanager"
 adb="$sdk/platform-tools/adb"
 emulator="$sdk/emulator/emulator"
-for binary in "$manager" "$avdmanager" "$adb" "$emulator"; do
+for binary in "$manager" "$avdmanager" "$adb"; do
   [[ -x "$binary" ]] || { echo "BLOCKED: ferramenta ausente: $(basename "$binary")"; exit 2; }
 done
+# O runner pode trazer SDK e adb sem o pacote emulator.
+if [[ ! -x "$emulator" ]]; then
+  "$manager" --sdk_root="$sdk" --install emulator
+fi
+[[ -x "$emulator" ]] || { echo "BLOCKED: emulador não instalado"; exit 2; }
+# Permissão restrita ao usuário do runner descartável, nunca em VPS.
+if [[ -c /dev/kvm && ( ! -r /dev/kvm || ! -w /dev/kvm ) ]]; then
+  sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+fi
 [[ -r /dev/kvm && -w /dev/kvm ]] || { echo "BLOCKED: KVM sem acesso no runner"; exit 2; }
 "$emulator" -accel-check
 "$adb" start-server
