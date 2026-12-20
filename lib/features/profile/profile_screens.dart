@@ -411,7 +411,10 @@ class ProfileScreen extends StatelessWidget {
         Container(
             margin: const EdgeInsets.only(bottom: 16),
             decoration: AppDecorations.card(r: 16),
-            child: Column(children: items)),
+            child: Material(
+              type: MaterialType.transparency,
+              child: Column(children: items),
+            )),
       ]);
 
   Widget _item(BuildContext ctx, String icon, String title, String sub,

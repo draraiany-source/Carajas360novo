@@ -145,18 +145,21 @@ class C360Card extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final box = Container(
-      padding: padding,
-      decoration: AppDecorations.card(r: 18, color: color, context: context),
-      child: child,
-    );
-    if (onTap == null) return box;
+    // Paint the card on Material's ink layer, not an opaque DecoratedBox
+    // between Material and ListTile. This preserves hover/pressed feedback.
+    final content = Padding(padding: padding, child: child);
     return Material(
       color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(18),
-        child: box,
+      borderRadius: BorderRadius.circular(18),
+      child: Ink(
+        decoration: AppDecorations.card(r: 18, color: color, context: context),
+        child: onTap == null
+            ? content
+            : InkWell(
+                onTap: onTap,
+                borderRadius: BorderRadius.circular(18),
+                child: content,
+              ),
       ),
     );
   }
