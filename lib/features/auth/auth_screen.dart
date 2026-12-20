@@ -379,6 +379,7 @@ class _LoginState extends State<LoginScreen>
   }
 
   Future<void> _signInEmail() async {
+    if (_loading || !mounted) return;
     final email = _emailCtrl.text.trim();
     final pass = _passCtrl.text;
     if (email.isEmpty || pass.isEmpty) {
@@ -389,6 +390,7 @@ class _LoginState extends State<LoginScreen>
       _err('Digite um e-mail válido');
       return;
     }
+    FocusScope.of(context).unfocus();
     setState(() => _loading = true);
     try {
       final cred = await AuthService.signInEmail(email, pass);
@@ -596,6 +598,8 @@ class _LoginState extends State<LoginScreen>
                               Column(children: [
                                 TextFormField(
                                     controller: _emailCtrl,
+                                    enabled: !_loading,
+                                    textInputAction: TextInputAction.next,
                                     keyboardType: TextInputType.emailAddress,
                                     decoration: const InputDecoration(
                                         hintText: 'seu@email.com',
@@ -604,7 +608,12 @@ class _LoginState extends State<LoginScreen>
                                 const SizedBox(height: 10),
                                 TextFormField(
                                     controller: _passCtrl,
+                                    enabled: !_loading,
                                     obscureText: !_passVis,
+                                    textInputAction: TextInputAction.done,
+                                    onFieldSubmitted: (_) {
+                                      if (!_loading) _signInEmail();
+                                    },
                                     decoration: InputDecoration(
                                         hintText: 'Senha',
                                         prefixIcon:

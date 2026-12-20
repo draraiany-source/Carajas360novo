@@ -63,6 +63,11 @@ void main() {
     });
     await auth.signOut();
     expect(auth.currentUser, isNull);
+    // Prova independente da fixture; não substitui o login pela interface.
+    final preflight = await auth.signInWithEmailAndPassword(email: email, password: pass);
+    expect(preflight.user?.uid, uid, reason: 'Firebase Auth demo deve aceitar a própria fixture.');
+    await auth.signOut();
+    expect(auth.currentUser, isNull);
     await tester.ensureVisible(emailField);
     await tester.enterText(emailField, email);
     await tester.ensureVisible(find.text('Esqueci a senha'));
@@ -85,7 +90,16 @@ void main() {
     }
     expect(wrong, findsNothing, reason: 'Mensagem anterior precisa desaparecer.');
     await tester.ensureVisible(passField);
+    // Repreenche ambos os campos e confere os próprios controllers.
+    await tester.ensureVisible(emailField);
+    await tester.enterText(emailField, email);
+    await tester.ensureVisible(passField);
     await tester.enterText(passField, pass);
+    await tester.pump();
+    expect(tester.widget<TextField>(emailField).controller?.text == email, isTrue,
+        reason: 'Campo e-mail mantém a entrada.');
+    expect(tester.widget<TextField>(passField).controller?.text == pass, isTrue,
+        reason: 'Campo senha mantém a entrada correta (sem expor valor).');
     final enter = find.widgetWithText(ElevatedButton,'Entrar');
     await tester.ensureVisible(enter);
     await tester.pumpAndSettle();
@@ -96,6 +110,16 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
       final error = tester.takeException();
       if (error != null) fail('Erro Flutter após login: $error');
+      for (final message in [
+        'E-mail ou senha incorretos.',
+        'Não foi possível entrar. Tente novamente.',
+        'Preencha todos os campos',
+        'Digite um e-mail válido',
+      ]) {
+        if (find.text(message).evaluate().isNotEmpty) {
+          fail('Interface rejeitou a nova tentativa: $message');
+        }
+      }
     }
     expect(auth.currentUser?.uid, uid, reason: 'Credencial correta precisa autenticar antes da navegação.');
     await waitFor(tester, find.byType(app.MainNav));
