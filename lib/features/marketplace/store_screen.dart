@@ -7,6 +7,7 @@ import '../../core/constants/app_constants.dart';
 import '../../shared/models/models.dart';
 import '../../shared/services/firebase_service.dart';
 import '../../shared/widgets/widgets.dart';
+import 'marketplace_orders_screen.dart';
 
 // ─────────────────────────────────────────────────────────────
 // MINHA LOJA (Vol.12: Marketplace — lojas de empresas)
@@ -29,6 +30,7 @@ class StoreScreen extends StatelessWidget {
             if (snap.connectionState == ConnectionState.waiting) {
               return const Center(child: CircularProgressIndicator());
             }
+            if (snap.hasError) return const Center(child: Text('Não foi possível consultar a loja. Tente novamente.'));
             final store = snap.data;
             return store == null ? _StoreForm() : _StoreDashboard(store: store);
           },
@@ -68,6 +70,7 @@ class _StoreFormState extends State<_StoreForm> {
       return;
     }
     setState(() => _saving = true);
+    try {
     final id = await FS.saveStore(StoreModel(
       id: '',
       ownerId: '',
@@ -84,6 +87,11 @@ class _StoreFormState extends State<_StoreForm> {
     setState(() => _saving = false);
     snack(context, id != null ? '✅ Loja criada!' : 'Falha ao criar a loja.',
         bg: id != null ? AppColors.secondary : AppColors.error);
+    } catch (_) {
+      if (mounted) snack(context, 'Falha ao criar a loja. Tente novamente.', bg: AppColors.error);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   @override
@@ -332,8 +340,9 @@ class _StoreDashboard extends StatelessWidget {
                         builder: (_) => _CatalogScreen(store: store)))),
             _menu(context, '🎟️', 'Cupons', 'Gerencie cupons de desconto',
                 () => Navigator.pushNamed(context, Routes.coupons)),
-            _menu(context, '📋', 'Pedidos', 'Acompanhe as vendas',
-                () => Navigator.pushNamed(context, Routes.myOrders)),
+            _menu(context, '📋', 'Pedidos da loja', 'Acompanhe e gerencie reservas',
+                () => Navigator.push(context, MaterialPageRoute(
+                    builder: (_) => MarketplaceOrdersScreen(storeId: store.id)))),
           ]),
         )),
       ]);
@@ -417,6 +426,7 @@ class _CatalogScreen extends StatelessWidget {
             if (snap.connectionState == ConnectionState.waiting) {
               return const Center(child: CircularProgressIndicator());
             }
+            if (snap.hasError) return const Center(child: Text('Não foi possível carregar o catálogo.'));
             final items = snap.data ?? [];
             if (items.isEmpty) {
               return const EmptyState(
@@ -490,7 +500,9 @@ class _CatalogScreen extends StatelessWidget {
                     IconButton(
                       icon: const Icon(Icons.delete_outline_rounded,
                           size: 20, color: AppColors.error),
-                      onPressed: () => FS.removeProduct(p.id, store.id),
+                      onPressed: () async {
+                        try { await FS.removeProduct(p.id, store.id); } catch (_) { if (context.mounted) snack(context, 'Não foi possível arquivar o produto.', bg: AppColors.error); }
+                      },
                     ),
                   ]),
                 );
@@ -575,14 +587,21 @@ class _CatalogScreen extends StatelessWidget {
                         final v =
                             double.tryParse(price.text.replaceAll(',', '.')) ??
                                 0;
-                        if (name.text.trim().isEmpty || v <= 0) {
+                        if (name.text.trim().isEmpty || !v.isFinite || v <= 0) {
                           snack(ctx, 'Informe nome e preço válidos',
                               bg: AppColors.error);
                           return;
                         }
                         final pr =
                             double.tryParse(promo.text.replaceAll(',', '.'));
-                        await FS.saveProduct(ProductModel(
+                        final quantity = int.tryParse(stock.text.trim());
+                        if (quantity == null || quantity < 0 || (promo.text.trim().isNotEmpty &&
+                            (pr == null || !pr.isFinite || pr <= 0 || pr >= v))) {
+                          snack(ctx, 'Informe estoque e promoção válidos.', bg: AppColors.error);
+                          return;
+                        }
+                        try {
+                        final saved = await FS.saveProduct(ProductModel(
                           id: edit?.id ?? '',
                           storeId: store.id,
                           storeName: store.name,
@@ -595,10 +614,12 @@ class _CatalogScreen extends StatelessWidget {
                           price: v,
                           promoPrice:
                               (pr != null && pr > 0 && pr < v) ? pr : null,
-                          stock: int.tryParse(stock.text) ?? 0,
+                          stock: quantity,
                           createdAt: DateTime.now(),
-                        ));
+                        ), expectedStock: edit?.stock);
+                        if (saved == null) throw StateError('Produto não salvo');
                         if (ctx.mounted) Navigator.pop(ctx);
+                        } catch (_) { if (ctx.mounted) snack(ctx, 'Não foi possível salvar. Reabra o produto para atualizar o estoque.', bg: AppColors.error); }
                       },
                       style: ElevatedButton.styleFrom(
                           backgroundColor: AppColors.delivery,
@@ -834,7 +855,8 @@ class StoreProfileScreen extends StatelessWidget {
                         padding: EdgeInsets.all(30),
                         child: Center(child: CircularProgressIndicator())));
               }
-              final items = snap.data ?? [];
+              if (snap.hasError) return const Center(child: Text('Não foi possível carregar o catálogo.'));
+            final items = snap.data ?? [];
               if (items.isEmpty) {
                 return const SliverToBoxAdapter(
                     child: Padding(

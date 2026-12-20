@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:pdf/pdf.dart';
@@ -367,6 +368,8 @@ class _ValidationTab extends StatelessWidget {
       StreamBuilder<QuerySnapshot>(
         stream: FS.pendingProvidersStream(),
         builder: (_, s) {
+          if (s.hasError) return const Center(child: Text('Não foi possível carregar prestadores.'));
+          if (s.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
           final docs = s.data?.docs ?? [];
           if (docs.isEmpty)
             return const EmptyState(
@@ -402,7 +405,7 @@ class _ValidationTab extends StatelessWidget {
                                           fontWeight: FontWeight.w700,
                                           fontSize: 14)),
                                   const Text(
-                                      '⏳ Aguardando aprovação · Documentos enviados',
+                                      'Aguardando documentação ou análise',
                                       style: TextStyle(
                                           fontSize: 11,
                                           color: AppColors.warning,
@@ -410,33 +413,13 @@ class _ValidationTab extends StatelessWidget {
                                 ])),
                           ]),
                           const SizedBox(height: 10),
-                          Row(children: [
-                            Expanded(
-                                child: OutlinedButton(
-                                    onPressed: () => _viewDocuments(context, d),
-                                    style: OutlinedButton.styleFrom(
-                                        padding: const EdgeInsets.symmetric(
-                                            vertical: 10)),
-                                    child: const Text('Ver documentos',
-                                        style: TextStyle(fontSize: 12)))),
-                            const SizedBox(width: 8),
-                            Expanded(
-                                child: ElevatedButton(
-                                    onPressed: () async {
-                                      await FS.approveProvider(docs[i].id);
-                                      if (context.mounted)
-                                        snack(context, '✅ Prestador aprovado!',
-                                            bg: AppColors.secondary);
-                                    },
-                                    style: ElevatedButton.styleFrom(
-                                        backgroundColor: AppColors.secondary,
-                                        padding: const EdgeInsets.symmetric(
-                                            vertical: 10)),
-                                    child: const Text('Aprovar',
-                                        style: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w700)))),
-                          ]),
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton(
+                              onPressed: () => _viewDocuments(context, docs[i].id, d),
+                              child: const Text('Analisar documentos'),
+                            ),
+                          ),
                         ]));
               });
         },
@@ -498,64 +481,143 @@ class _ValidationTab extends StatelessWidget {
         },
       );
 
-  void _viewDocuments(BuildContext context, Map<String, dynamic> providerData) {
-    final docs = List<String>.from(providerData['documents'] ?? []);
-    showModalBottomSheet(
-        context: context,
-        builder: (_) => Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                const SheetHandle(),
-                const SizedBox(height: 16),
-                Text('Documentos: ${providerData['name'] ?? '—'}',
-                    style: const TextStyle(
-                        fontSize: 16, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 12),
-                if (docs.isEmpty)
-                  const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 20),
-                      child: EmptyState(
-                          emoji: '📄',
-                          title: 'Nenhum documento',
-                          subtitle: 'O prestador ainda não enviou documentos'))
-                else
-                  for (final url in docs)
-                    ListTile(
-                      leading: const Icon(Icons.insert_drive_file_outlined,
-                          color: AppColors.primary),
-                      title: Text(url.split('/').last,
-                          style: const TextStyle(fontSize: 13),
-                          overflow: TextOverflow.ellipsis),
-                      trailing: const Icon(Icons.open_in_new_rounded,
-                          size: 18, color: AppColors.textLight),
-                      onTap: () => snack(context, 'Abrindo documento...',
-                          bg: AppColors.primary),
-                    ),
-                const SizedBox(height: 12),
-                for (final doc in [
-                  'CPF',
-                  'Comprovante de endereço',
-                  'Certificação/Registro profissional'
-                ])
-                  ListTile(
-                    leading: const Icon(Icons.description_outlined,
-                        color: AppColors.textLight),
-                    title: Text(doc, style: const TextStyle(fontSize: 13)),
-                    trailing: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                            color: AppColors.warning.withOpacity(0.15),
-                            borderRadius: BorderRadius.circular(8)),
-                        child: const Text('pendente',
-                            style: TextStyle(
-                                fontSize: 10,
-                                color: AppColors.warning,
-                                fontWeight: FontWeight.w700))),
-                  ),
-              ]),
-            ));
+  void _viewDocuments(BuildContext context, String providerId,
+      Map<String, dynamic> providerData) {
+    showDialog<void>(
+      context: context,
+      builder: (_) => _ProviderDocumentReview(
+        providerId: providerId,
+        providerName: providerData['name']?.toString() ?? 'Prestador',
+      ),
+    );
   }
+
+}
+
+// A análise usa Storage autenticado; não gera nem abre URLs públicas.
+class _ProviderDocumentReview extends StatefulWidget {
+  final String providerId, providerName;
+  const _ProviderDocumentReview({required this.providerId, required this.providerName});
+  @override
+  State<_ProviderDocumentReview> createState() => _ProviderDocumentReviewState();
+}
+
+class _ProviderDocumentReviewState extends State<_ProviderDocumentReview> {
+  final _reason = TextEditingController();
+  late final Future<Map<String, dynamic>?> _submission;
+  bool _busy = false, _confirmed = false;
+  Map<String, Uint8List> _images = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _submission = _load();
+  }
+  @override
+  void dispose() {
+    _reason.dispose();
+    super.dispose();
+  }
+
+  Future<Map<String, dynamic>?> _load() async {
+    final data = await FS.providerDocuments(widget.providerId);
+    if (data == null || data['status'] != 'pending') return data;
+    final id = data['submissionId'] as String;
+    final files = Map<String, dynamic>.from(data['files'] as Map);
+    for (final kind in ['document', 'selfie']) {
+      try {
+        final file = Map<String, dynamic>.from(files[kind] as Map);
+        final bytes = await FS.readProviderDocument(
+            widget.providerId, id, kind, file['path'] as String);
+        final codec = await ui.instantiateImageCodec(bytes, targetWidth: 1200);
+        try {
+          final frame = await codec.getNextFrame();
+          frame.image.dispose();
+        } finally {
+          codec.dispose();
+        }
+        _images[kind] = bytes;
+      } catch (_) {
+        // Arquivo ausente ou imagem ilegível: pode recusar, nunca aprovar.
+      }
+    }
+    return data;
+  }
+
+  Future<void> _decide(String id, String decision) async {
+    final reason = _reason.text.trim();
+    if (decision == 'rejected' && reason.length < 5) {
+      snack(context, 'Informe o motivo da recusa.', bg: AppColors.error);
+      return;
+    }
+    if (_busy || (decision == 'approved' && (!_confirmed || _images.length != 2))) return;
+    setState(() => _busy = true);
+    try {
+      await FS.reviewProviderDocuments(widget.providerId, id, decision, reason: reason);
+      if (mounted) {
+        snack(context, decision == 'approved' ? 'Identidade aprovada.' : 'Documentação recusada.',
+            bg: AppColors.secondary);
+        Navigator.of(context).pop();
+      }
+    } catch (_) {
+      if (mounted) snack(context, 'Falha na análise. Feche e recarregue o envio.', bg: AppColors.error);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text('Documentos: ${widget.providerName}'),
+    content: SizedBox(
+      width: 520,
+      child: FutureBuilder<Map<String, dynamic>?>(
+        future: _submission,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (snapshot.hasError) return const Text('Não foi possível carregar os arquivos privados. Nenhuma aprovação foi realizada.');
+          final data = snapshot.data;
+          if (data == null) return const Text('O prestador ainda não enviou os documentos pelo fluxo privado.');
+          if (data['status'] != 'pending') {
+            return Text('Situação: ${data['status'] == 'rejected' ? 'Recusado' : 'Aprovado'}\n${data['reason'] ?? ''}');
+          }
+          final submissionId = data['submissionId'] as String;
+          return SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              for (final kind in ['document', 'selfie']) ...[
+                Text(kind == 'document' ? 'Documento de identidade' : 'Selfie de validação'),
+                const SizedBox(height: 6),
+                if (_images[kind] != null)
+                  Image.memory(_images[kind]!, fit: BoxFit.contain, cacheWidth: 1200,
+                    errorBuilder: (_, __, ___) => const Text('Imagem inválida. Não aprove.'))
+                else
+                  const Text('Imagem indisponível ou ilegível. Aprovação bloqueada.'),
+                const SizedBox(height: 12),
+              ],
+              if ((data['certificates'] as List?)?.isNotEmpty == true)
+                Text('Certificados declarados: ${(data['certificates'] as List).join(', ')}'),
+              const Text('Validação de identidade não comprova registro no conselho profissional.'),
+              CheckboxListTile(
+                value: _confirmed, onChanged: _busy ? null : (v) => setState(() => _confirmed = v == true),
+                title: const Text('Conferi os dois arquivos e a identidade corresponde.'),
+                controlAffinity: ListTileControlAffinity.leading,
+              ),
+              TextField(controller: _reason, maxLength: 500, maxLines: 2,
+                decoration: const InputDecoration(labelText: 'Motivo da recusa ou observação')),
+              const SizedBox(height: 8),
+              OutlinedButton(onPressed: _busy ? null : () => _decide(submissionId, 'rejected'),
+                child: const Text('Recusar documentação')),
+              ElevatedButton(onPressed: _busy || !_confirmed || _images.length != 2 ? null : () => _decide(submissionId, 'approved'),
+                child: const Text('Aprovar identidade')),
+            ]),
+          );
+        },
+      ),
+    ),
+    actions: [TextButton(onPressed: _busy ? null : () => Navigator.of(context).pop(), child: const Text('Fechar'))],
+  );
 }
 
 // ═══════════════════════════════════════════════════════════════

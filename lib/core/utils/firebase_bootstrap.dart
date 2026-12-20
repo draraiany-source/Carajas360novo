@@ -6,6 +6,7 @@ import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../firebase_options.dart';
+import '../constants/runtime_config.dart';
 
 /// Inicializa Firebase. Emuladores so em debug/profile com keys placeholder
 /// ou dart-define — nunca em release de loja.
@@ -15,11 +16,12 @@ abstract final class FirebaseBootstrap {
 
   static bool get hasPlaceholderKeys {
     final key = DefaultFirebaseOptions.currentPlatform.apiKey;
-    return key.contains('COLE_SUA') || key.contains('demo-api-key');
+    return key.contains('COLE_SUA') || key.contains('demo-api-key') ||
+        DefaultFirebaseOptions.currentPlatform.projectId.startsWith('demo-');
   }
 
   static bool get shouldUseEmulator {
-    if (kReleaseMode) return false;
+    if (kReleaseMode || RuntimeConfig.appEnv != 'local') return false;
     return useEmulatorDefine || hasPlaceholderKeys;
   }
 
@@ -32,8 +34,50 @@ abstract final class FirebaseBootstrap {
   }
 
   static Future<void> initialize() async {
-    await Firebase.initializeApp(
-        options: DefaultFirebaseOptions.currentPlatform);
+    final options = DefaultFirebaseOptions.currentPlatform;
+    const productionProject = 'carajas360-a17c5';
+    const expectedHomolog = String.fromEnvironment('FIREBASE_HOMOLOG_PROJECT');
+    // Validar antes de inicializar qualquer SDK com um projeto real.
+    switch (RuntimeConfig.appEnv) {
+      case 'local':
+        if (!shouldUseEmulator ||
+            (!hasPlaceholderKeys && !options.projectId.startsWith('demo-')) ||
+            options.projectId == productionProject) {
+          throw StateError('Ambiente local exige emuladores e opções de teste.');
+        }
+        break;
+      case 'homolog':
+        if (useEmulatorDefine || hasPlaceholderKeys || expectedHomolog.isEmpty ||
+            expectedHomolog == productionProject ||
+            options.projectId != expectedHomolog) {
+          throw StateError('Firebase de homologação separado não confirmado.');
+        }
+        break;
+      case 'prod':
+        if (useEmulatorDefine || hasPlaceholderKeys ||
+            options.projectId != productionProject) {
+          throw StateError('Configuração de produção não confirmada.');
+        }
+        break;
+      default:
+        throw StateError('APP_ENV inválido.');
+    }
+    // Android FirebaseInitProvider already initializes DEFAULT from the
+    // compiled google-services resources. Reuse it; never create a second app.
+    final FirebaseApp initialized;
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      initialized = await Firebase.initializeApp();
+      final native = initialized.options;
+      if (native.projectId != options.projectId ||
+          native.appId != options.appId ||
+          native.apiKey != options.apiKey ||
+          native.messagingSenderId != options.messagingSenderId ||
+          native.storageBucket != options.storageBucket) {
+        throw StateError('Firebase nativo não corresponde à configuração Dart.');
+      }
+    } else {
+      initialized = await Firebase.initializeApp(options: options);
+    }
 
     if (!shouldUseEmulator) {
       if (hasPlaceholderKeys && kReleaseMode) {

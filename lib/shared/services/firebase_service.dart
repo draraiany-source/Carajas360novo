@@ -276,6 +276,7 @@ class FS {
     final data = u.toMap();
     if (!isNew) {
       data.remove('type');
+      data.remove('roles');
       data.remove('adminRole');
       data.remove('verified');
       data.remove('status');
@@ -490,6 +491,9 @@ class FS {
     List<String> certificates = const [],
     List<String> serviceAreas = const [],
   }) async {
+    if (documentUrl != null || selfieUrl != null || certificates.isNotEmpty) {
+      throw StateError('Use o envio privado de documentos.');
+    }
     await _db.collection(Col.providers).doc(userId).set({
       'userId': userId,
       'name': name,
@@ -498,9 +502,6 @@ class FS {
       'modalities': modalities,
       'minPrice': minPrice,
       'photoUrl': photoUrl,
-      'documentUrl': documentUrl,
-      'selfieUrl': selfieUrl,
-      'certificates': certificates,
       'serviceAreas': serviceAreas,
       'rating': 0.0,
       'totalReviews': 0,
@@ -510,28 +511,52 @@ class FS {
     }, SetOptions(merge: true));
   }
 
-  static Future<void> approveProvider(String id) => _db
-      .collection(Col.providers)
-      .doc(id)
-      .update({'verified': true, 'active': true});
-
-  // Atualiza os documentos de validação enviados no onboarding do
-  // prestador (foto, RG/CNH, selfie, certificados, áreas atendidas).
-  static Future<void> updateProviderDocuments({
+  static Future<void> submitProviderDocuments({
+    required Uint8List document,
+    required Uint8List selfie,
     String? photoUrl,
-    String? documentUrl,
-    String? selfieUrl,
     List<String> certificates = const [],
     List<String> serviceAreas = const [],
   }) async {
-    if (_uid == null) return;
-    await _db.collection(Col.providers).doc(_uid).set({
-      if (photoUrl != null) 'photoUrl': photoUrl,
-      if (documentUrl != null) 'documentUrl': documentUrl,
-      if (selfieUrl != null) 'selfieUrl': selfieUrl,
-      if (certificates.isNotEmpty) 'certificates': certificates,
-      if (serviceAreas.isNotEmpty) 'serviceAreas': serviceAreas,
-    }, SetOptions(merge: true));
+    if (_uid == null) throw StateError('Login obrigatório.');
+    if (photoUrl != null || serviceAreas.isNotEmpty) {
+      await _db.collection(Col.providers).doc(_uid).update({
+        if (photoUrl != null) 'photoUrl': photoUrl,
+        if (serviceAreas.isNotEmpty) 'serviceAreas': serviceAreas,
+      });
+    }
+    await CloudFn.call('submitProviderDocuments', {
+      'documentBase64': base64Encode(document),
+      'selfieBase64': base64Encode(selfie),
+      'certificates': certificates,
+    });
+  }
+
+  static Future<Map<String, dynamic>?> providerDocuments(String providerId) async {
+    final snap = await _db.collection('providerDocuments').doc(providerId).get();
+    return snap.data();
+  }
+
+  static Future<Uint8List> readProviderDocument(
+      String providerId, String submissionId, String kind, String path) async {
+    if (!['document', 'selfie'].contains(kind) ||
+        !['jpg', 'png', 'webp'].any((ext) =>
+            path == 'provider-private/$providerId/$submissionId/$kind.$ext')) {
+      throw StateError('Arquivo inválido.');
+    }
+    final data = await FirebaseStorage.instance.ref(path).getData(2500000);
+    if (data == null || data.isEmpty) throw StateError('Arquivo indisponível.');
+    return data;
+  }
+
+  static Future<void> reviewProviderDocuments(String providerId,
+      String submissionId, String decision, {String reason = ''}) async {
+    await CloudFn.call('reviewProviderDocuments', {
+      'providerId': providerId,
+      'submissionId': submissionId,
+      'decision': decision,
+      'reason': reason,
+    });
   }
 
   static Future<String> createOrder(Map<String, dynamic> data) async {
@@ -550,7 +575,6 @@ class FS {
       'status': 'pending',
       'paymentStatus': 'unpaid',
       'payoutProcessed': false,
-      'payoutStatus': 'none',
       'createdAt': FieldValue.serverTimestamp()
     });
     return doc.id;
@@ -641,7 +665,11 @@ class FS {
   }
 
   static Future<String> getOrCreateRoom(String otherUserId) async {
-    final ids = [_uid ?? 'me', otherUserId]..sort();
+    final me = _uid;
+    if (me == null || otherUserId.isEmpty || otherUserId == me) {
+      throw StateError('Conversa exige dois usuários distintos e login.');
+    }
+    final ids = [me, otherUserId]..sort();
     final id = ids.join('_');
     await _db.collection(Col.chatRooms).doc(id).set(
         {'participants': ids, 'createdAt': FieldValue.serverTimestamp()},
@@ -731,6 +759,7 @@ class FS {
       Uint8List bytes, String fileName, String kind) async {
     if (_uid == null) return null;
     try {
+      if (kind != 'photo') throw StateError('Envie documentos pelo fluxo privado.');
       final ext = _extOf(fileName);
       final ref = FirebaseStorage.instance.ref().child(
           'providers/$_uid/$kind/${DateTime.now().millisecondsSinceEpoch}.$ext');
@@ -918,14 +947,18 @@ class FS {
     return c.isValid ? c : null;
   }
 
+  @Deprecated('Use deliveryTracking com orderId autenticado.')
   static Stream<Map<String, dynamic>?> gpsStream(String id) =>
-      _db.collection(Col.deliveries).doc(id).snapshots().map((s) => s.data());
+      Stream.error(StateError('Rastreamento legado bloqueado; vincule o pedido autorizado.'));
+
+  static Future<Map<String, dynamic>> deliveryTracking(String orderId, {String? deliveryId}) =>
+      CloudFn.call('getDeliveryTracking', {'orderId': orderId, if (deliveryId != null) 'deliveryId': deliveryId});
 
   static Future<String> createAppointment(Map<String, dynamic> data) async {
     final doc = await _db.collection(Col.appointments).add({
       ...data,
       'clientId': _uid,
-      'status': data['status'] == 'requested' ? 'requested' : 'scheduled',
+      'status': 'requested',
       'createdAt': FieldValue.serverTimestamp()
     });
     return doc.id;
@@ -943,18 +976,31 @@ class FS {
         .map((s) => s.docs.map((d) => {'id': d.id, ...d.data()}).toList());
   }
 
-  static Future<void> cancelAppointment(String id) =>
-      _db.collection(Col.appointments).doc(id).update({'status': 'cancelled'});
+  static Future<void> cancelAppointment(String id) async {
+    final result = await CloudFn.call('cancelarAgendamento',
+        {'appointmentId': id, 'confirmed': true});
+    if (result['ok'] != true) {
+      throw CloudCallException(result['message']?.toString() ?? 'Não foi possível cancelar');
+    }
+  }
 
-  static Future<String> createCartOrder(Map<String, dynamic> data) async {
-    final doc = await _db.collection(Col.orders).add({
-      ...data,
-      'clientId': _uid,
-      'type': 'marketplace',
-      'status': 'pending',
-      'createdAt': FieldValue.serverTimestamp()
-    });
-    return doc.id;
+  /// Últimos 100 pedidos de marketplace do comprador ou de uma loja própria.
+  static Stream<List<Map<String, dynamic>>> marketplaceOrdersStream({String? storeId}) {
+    final uid = _uid;
+    if (uid == null) return Stream.error(StateError('Entre na sua conta.'));
+    Query<Map<String, dynamic>> query = _db.collection(Col.orders)
+        .where(storeId == null ? 'clientId' : 'providerId', isEqualTo: uid)
+        .where('type', isEqualTo: 'marketplace');
+    if (storeId != null) query = query.where('storeId', isEqualTo: storeId);
+    return query.orderBy('createdAt', descending: true).limit(100).snapshots()
+        .map((s) => s.docs.map((d) => {...d.data(), 'id': d.id}).toList());
+  }
+
+  static Future<Map<String, dynamic>> marketplaceOrderAction(String id, String action) =>
+      _transition(id, action, extra: {'reason': 'Cancelamento de reserva marketplace'});
+
+  static Future<Map<String, dynamic>> createCartOrder(Map<String, dynamic> data) async {
+    return CloudFn.call('createMarketplaceOrder', data);
   }
 
   static Future<void> createSupportTicket(String subject, String message) =>
@@ -1061,8 +1107,12 @@ class FS {
     if (store.id.isEmpty) {
       final doc = await _db
           .collection(Col.stores)
-          .add({...data, 'createdAt': FieldValue.serverTimestamp()});
+          .add({...data, 'verified': false, 'rating': 0, 'totalReviews': 0,
+          'totalProducts': 0, 'active': true, 'createdAt': FieldValue.serverTimestamp()});
       return doc.id;
+    }
+    for (final key in ['verified', 'rating', 'totalReviews', 'totalProducts', 'active']) {
+      data.remove(key);
     }
     await _db
         .collection(Col.stores)
@@ -1232,38 +1282,22 @@ class FS {
         (s) => s.docs.map((d) => StoreModel.fromMap(d.id, d.data())).toList());
   }
 
-  static Future<String?> saveProduct(ProductModel p) async {
-    if (_uid == null) return null;
-    if (p.id.isEmpty) {
-      final doc = await _db
-          .collection(Col.products)
-          .add({...p.toMap(), 'createdAt': FieldValue.serverTimestamp()});
-      await _db
-          .collection(Col.stores)
-          .doc(p.storeId)
-          .update({'totalProducts': FieldValue.increment(1)});
-      return doc.id;
-    }
-    await _db
-        .collection(Col.products)
-        .doc(p.id)
-        .set(p.toMap(), SetOptions(merge: true));
-    return p.id;
+  static Future<String?> saveProduct(ProductModel p, {int? expectedStock}) async {
+    if (_uid == null) throw StateError('Login obrigatório');
+    final result = await CloudFn.call('saveMarketplaceProduct', {
+      ...p.toMap(), 'productId': p.id, 'expectedStock': expectedStock,
+    });
+    return result['productId'] as String?;
   }
 
   static Future<void> removeProduct(String productId, String storeId) async {
-    await _db.collection(Col.products).doc(productId).delete();
-    await _db
-        .collection(Col.stores)
-        .doc(storeId)
-        .update({'totalProducts': FieldValue.increment(-1)});
+    await CloudFn.call('archiveMarketplaceProduct', {'productId': productId, 'storeId': storeId});
   }
 
-  /// Baixa o estoque após a venda (usado ao concluir o pedido).
-  static Future<void> decrementStock(String productId, int qty) => _db
-      .collection(Col.products)
-      .doc(productId)
-      .update({'stock': FieldValue.increment(-qty)});
+  /// Reservas e baixas de estoque pertencem ao backend transacional.
+  static Future<void> decrementStock(String productId, int qty) async {
+    throw StateError('Use a reserva de estoque do marketplace.');
+  }
 
   static Stream<List<ProductModel>> productsStream(
       {String? storeId, String? category}) {
@@ -2113,9 +2147,13 @@ class AiSvc {
 
 class PushSvc {
   static Future<void> init() async {
+    // FCM não tem emulador; Web ainda precisa de service worker e VAPID.
+    // A caixa de notificações Firestore permanece disponível.
+    if (kIsWeb || FirebaseBootstrap.shouldUseEmulator) return;
     try {
       await FirebaseMessaging.instance
-          .requestPermission(alert: true, badge: true, sound: true);
+          .requestPermission(alert: true, badge: true, sound: true)
+          .timeout(const Duration(seconds: 5));
     } catch (e) {
       debugPrint('FCM permission: $e');
     }
@@ -2124,7 +2162,7 @@ class PushSvc {
     // Sem google-services real / emulador, FCM pode falhar — nao derruba o app.
     if (!kIsWeb) {
       try {
-        await initLocalNotificationsPlugin((_, __) {});
+        await initLocalNotificationsPlugin((_, __) {}).timeout(const Duration(seconds: 5));
         FirebaseMessaging.onMessage.listen((msg) {
           if (msg.notification != null) {
             _show(msg.notification!.title ?? 'Carajás 360',
@@ -2138,9 +2176,13 @@ class PushSvc {
   }
 
   static Future<void> saveToken(String uid) async {
+    if (kIsWeb || FirebaseBootstrap.shouldUseEmulator || AuthService.uid != uid) return;
     try {
-      final t = await FirebaseMessaging.instance.getToken();
-      if (t != null) await FS.updateFcmToken(t);
+      final t = await FirebaseMessaging.instance.getToken()
+          .timeout(const Duration(seconds: 5));
+      if (t != null && AuthService.uid == uid) {
+        await FS.updateFcmToken(t).timeout(const Duration(seconds: 5));
+      }
     } catch (e) {
       debugPrint('FCM token: $e');
     }
@@ -2155,4 +2197,3 @@ class PushSvc {
     );
   }
 }
-

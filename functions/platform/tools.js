@@ -1,7 +1,11 @@
 'use strict';
 
 const aiTools = require('../ai/tools');
+const {randomUUID,createHash} = require('node:crypto');
+const {isHealthCategory} = require('../ai/actions');
 const lifecycle = require('./lifecycle');
+const orderPolicy = require('../orderPolicy');
+const marketplace = require('../marketplace');
 const payments = require('../payments/adapter');
 const whatsapp = require('../integrations/whatsapp');
 
@@ -146,56 +150,27 @@ async function criarRascunhoSolicitacao(data, ctx) {
 }
 
 async function confirmarSolicitacao(data, ctx) {
-  const blocked = needConfirm(data, ctx);
-  if (blocked) return blocked;
-  const draftId = clip(data.draftId, 80);
-  const draft = await ctx.db.get(`serviceDrafts/${draftId}`);
-  if (!draft) return fail('not-found', 'Rascunho não encontrado.');
-  if (draft.clientId !== ctx.uid && !ctx.isAdmin) return fail('permission-denied', 'Rascunho de outro usuário.');
-  if (draft.orderId && draft.requestId) {
-    return ok({ already: true, orderId: draft.orderId, requestId: draft.requestId }, 'Solicitação já confirmada.');
-  }
-  const orderId = await ctx.db.add('orders', {
-    clientId: ctx.uid,
-    providerId: draft.providerId || null,
-    category: draft.category,
-    title: draft.title,
-    description: draft.description,
-    address: draft.address || '',
-    city: draft.city || '',
-    status: 'pending',
-    lifecycle: 'criada',
-    paymentStatus: 'unpaid',
-    payoutProcessed: false,
-    payoutStatus: 'none',
-    source: 'plataforma',
-    dataset: 'real',
-    createdAt: ctx.now().toISOString(),
+  const blocked=needConfirm(data,ctx); if(blocked)return blocked;
+  const draftId=clip(data.draftId,80);
+  if(!/^[A-Za-z0-9_-]+$/.test(draftId))return fail('invalid-argument','Rascunho inválido.');
+  const orderId=randomUUID(),requestId=randomUUID(),eventId=randomUUID(),now=ctx.now().toISOString();
+  return tx(ctx.db,async trx=>{
+    const draft=await trx.get(`serviceDrafts/${draftId}`);
+    if(!draft)return fail('not-found','Rascunho não encontrado.');
+    if(draft.clientId!==ctx.uid)return fail('permission-denied','Rascunho de outro usuário.');
+    if(draft.orderId&&draft.requestId)return ok({already:true,orderId:draft.orderId,requestId:draft.requestId},'Solicitação já confirmada.');
+    if(draft.orderId||draft.requestId||draft.status!=='rascunho')return fail('failed-precondition','Rascunho inconsistente; revise antes de confirmar.');
+    trx.set(`orders/${orderId}`,{clientId:ctx.uid,providerId:draft.providerId||null,category:draft.category,title:draft.title,
+      description:draft.description,address:draft.address||'',city:draft.city||'',status:'pending',lifecycle:'criada',
+      paymentStatus:'unpaid',payoutProcessed:false,payoutStatus:'none',source:'plataforma',dataset:'real',createdAt:now});
+    trx.set(`resolveRequests/${requestId}`,{clientId:ctx.uid,clientName:clip(ctx.userName,80),description:draft.description,
+      category:draft.category,city:draft.city||'',address:draft.address||'',title:draft.title,status:'open',lifecycle:'criada',
+      proposalCount:0,source:'plataforma',orderId,sharedWith:[ctx.uid],createdAt:now});
+    trx.set(`serviceDrafts/${draftId}`,{status:'confirmado',orderId,requestId,confirmedAt:now},{merge:true});
+    trx.set(`orderEvents/${eventId}`,{orderId,clientId:ctx.uid,providerId:draft.providerId||null,
+      lifecycle:'criada',note:'Solicitação confirmada pelo cliente',uid:ctx.uid,at:now});
+    return ok({orderId,requestId},'Solicitação registrada. Nada foi cobrado.');
   });
-  const requestId = await ctx.db.add('resolveRequests', {
-    clientId: ctx.uid,
-    clientName: clip(ctx.userName, 80),
-    description: draft.description,
-    category: draft.category,
-    city: draft.city || '',
-    address: draft.address || '',
-    title: draft.title,
-    status: 'open',
-    lifecycle: 'criada',
-    proposalCount: 0,
-    source: 'plataforma',
-    orderId,
-    sharedWith: [ctx.uid],
-    createdAt: ctx.now().toISOString(),
-  });
-  await ctx.db.set(`serviceDrafts/${draftId}`, {
-    status: 'confirmado',
-    orderId,
-    requestId,
-    confirmedAt: ctx.now().toISOString(),
-  }, { merge: true });
-  await touchOrder(ctx, orderId, { lifecycle: 'criada' }, 'Solicitação confirmada pelo cliente');
-  return ok({ orderId, requestId }, 'Solicitação registrada. Nada foi cobrado.');
 }
 
 async function enviarSolicitacao(data, ctx) {
@@ -354,6 +329,15 @@ async function aceitarOrcamento(data, ctx) {
       if (request.chosenProposalId === proposalId) {
         return ok({ already: true, proposalId, orderId: request.orderId || null }, 'Proposta já aceita.');
       }
+      const provider = await trx.get(`providers/${proposal.providerId || 'missing'}`);
+      const order = request.orderId ? await trx.get(`orders/${request.orderId}`) : null;
+      const total = Number(proposal.total ?? proposal.price);
+      if (request.status !== 'open' || proposal.status !== 'sent' || !Number.isFinite(total) || total <= 0 ||
+          !provider || provider.active !== true || provider.verified !== true ||
+          (request.orderId && (!order || order.clientId !== request.clientId ||
+            order.status !== 'pending' || order.paymentStatus !== 'unpaid'))) {
+        return fail('failed-precondition', 'Proposta ou pedido indisponível para contratação.');
+      }
       trx.set(`resolveProposals/${proposalId}`, { status: 'accepted', acceptedAt: ctx.now().toISOString() }, { merge: true });
       trx.set(`resolveRequests/${requestId}`, {
         status: 'accepted',
@@ -363,7 +347,7 @@ async function aceitarOrcamento(data, ctx) {
       if (request.orderId) {
         trx.set(`orders/${request.orderId}`, {
           providerId: proposal.providerId,
-          price: proposal.total || proposal.price,
+          price: total,
           status: 'accepted',
           lifecycle: 'aceito',
           paymentStatus: 'unpaid',
@@ -395,103 +379,118 @@ async function consultarAgenda(data, ctx) {
   return ok({ appointments: items });
 }
 
+// Horários Carajás/Pará: UTC-03:00. Não normalizar datas inexistentes.
+function validSlot(date,time,now) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return false;
+  const epoch=Date.parse(date+'T'+time+':00-03:00');
+  return Number.isFinite(epoch) && epoch>now.getTime() &&
+    new Date(epoch-3*60*60*1000).toISOString().slice(0,16)===date+'T'+time;
+}
+function slotKey(providerId,date,time) {
+  return `${providerId}_${date}_${time}`.replace(/[^\w\-]+/g,'_');
+}
+function scheduleActor(current,ctx) {
+  return current.clientId===ctx.uid || current.providerId===ctx.uid || ctx.isAdmin;
+}
+function terminalAppointment(current) {
+  return ['cancelled','completed','rejected','no_show'].includes(current.status);
+}
 async function confirmarAgendamento(data, ctx) {
-  const blocked = needConfirm(data, ctx);
-  if (blocked) return blocked;
-  const providerId = clip(data.providerId, 80);
-  const date = clip(data.date, 20);
-  const time = clip(data.time, 8);
-  if (!providerId || !date || !time) return fail('invalid-argument', 'Profissional, data e horário são obrigatórios.');
-  const provider = await ctx.db.get(`providers/${providerId}`);
-  if (!provider || provider.active !== true || provider.verified !== true) {
-    return fail('failed-precondition', 'Profissional indisponível para agendamento.');
-  }
-  const slotId = `${providerId}_${date}_${time}`.replace(/[^\w\-]+/g, '_');
-  const existingLock = await ctx.db.get(`scheduleLocks/${slotId}`);
-  if (existingLock && existingLock.status === 'held' && existingLock.clientId !== ctx.uid) {
-    return fail('failed-precondition', 'Esse horário acabou de ser ocupado. Escolha outro.');
-  }
-  try {
-    const appointmentId = existingLock && existingLock.appointmentId
-      ? existingLock.appointmentId
-      : await ctx.db.add('appointments', {
-        clientId: ctx.uid,
-        providerId,
-        providerName: clip(provider.name, 80),
-        category: clip(data.category, 40),
-        date,
-        time,
-        address: clip(data.address, 200),
-        homeVisit: data.homeVisit === true,
-        orderId: clip(data.orderId, 80) || null,
-        status: 'scheduled',
-        source: 'plataforma',
-        createdAt: ctx.now().toISOString(),
-      });
-    await tx(ctx.db, async (trx) => {
-      const lock = await trx.get(`scheduleLocks/${slotId}`);
-      if (lock && lock.status === 'held' && lock.clientId !== ctx.uid && lock.appointmentId !== appointmentId) {
-        throw new Error('conflict');
-      }
-      trx.set(`scheduleLocks/${slotId}`, {
-        status: 'held',
-        clientId: ctx.uid,
-        providerId,
-        date,
-        time,
-        appointmentId,
-      }, { merge: true });
+  const blocked=needConfirm(data,ctx); if(blocked)return blocked;
+  const providerId=clip(data.providerId,80),date=clip(data.date,20),time=clip(data.time,8);
+  const now=ctx.now();
+  if(!/^[A-Za-z0-9_-]+$/.test(providerId)||!validSlot(date,time,now)||providerId===ctx.uid)
+    return fail('invalid-argument','Informe profissional, data e horário futuro válidos.');
+  const category=clip(data.category,40),specialty=clip(data.specialty,40),orderId=clip(data.orderId,80);
+  if(orderId && !/^[A-Za-z0-9_-]+$/.test(orderId))return fail('invalid-argument','Pedido inválido.');
+  const slotId=slotKey(providerId,date,time), newId=randomUUID();
+  const result=await tx(ctx.db,async trx=>{
+    const provider=await trx.get(`providers/${providerId}`);
+    const lock=await trx.get(`scheduleLocks/${slotId}`);
+    const order=orderId?await trx.get(`orders/${orderId}`):null;
+    if(!provider||provider.active!==true||provider.verified!==true)
+      return fail('failed-precondition','Profissional indisponível para agendamento.');
+    if((isHealthCategory(category,specialty)||isHealthCategory(order?.category,order?.specialty)||
+      (provider.categories||[]).some(c=>isHealthCategory(c,'')))&&provider.registrationVerified!==true)
+      return fail('failed-precondition','Registro profissional de saúde ainda não verificado.');
+    if(orderId&&(!order||order.clientId!==ctx.uid||order.providerId!==providerId||
+       !['accepted'].includes(order.status)||!['aceito','aguardando_confirmacao','agendado'].includes(order.lifecycle||'aceito')))
+      return fail('permission-denied','Pedido não autorizado para este agendamento.');
+    if(lock?.status==='held'){
+      const existing=lock.appointmentId?await trx.get(`appointments/${lock.appointmentId}`):null;
+      if(lock.clientId===ctx.uid&&existing&&!terminalAppointment(existing)&&
+          existing.providerId===providerId&&(existing.orderId||'')===orderId)
+        return ok({already:true,appointmentId:lock.appointmentId,date,time},'Horário já reservado.');
+      return fail('failed-precondition','Esse horário acabou de ser ocupado. Escolha outro.');
+    }
+    if(order?.appointmentId) return fail('failed-precondition','Pedido já tem horário. Use reagendamento.');
+    trx.set(`appointments/${newId}`,{
+      clientId:ctx.uid,providerId,providerName:clip(provider.name,80),category,specialty: specialty||null,
+      date,time,address:clip(data.address,200),homeVisit:data.homeVisit===true,orderId:orderId||null,
+      status:'scheduled',source:'plataforma',createdAt:now.toISOString(),slotId
     });
-    if (data.orderId) {
-      await touchOrder(ctx, clip(data.orderId, 80), {
-        lifecycle: 'agendado',
-        status: lifecycle.legacyStatus('agendado'),
-        scheduleDate: date,
-        scheduleTime: time,
-      }, `Agendado para ${date} ${time}`);
-    }
-    if (ctx.notify) await ctx.notify(provider.userId || providerId, 'Agendamento', `${date} às ${time}`, 'agenda');
-    return ok({ appointmentId, date, time }, 'Horário reservado. Nada foi cobrado.');
-  } catch (err) {
-    if (String(err && err.message) === 'conflict') {
-      return fail('failed-precondition', 'Esse horário acabou de ser ocupado. Escolha outro.');
-    }
-    return fail('internal', 'Não foi possível agendar.');
+    trx.set(`scheduleLocks/${slotId}`,{status:'held',clientId:ctx.uid,providerId,date,time,appointmentId:newId});
+    if(orderId) trx.set(`orders/${orderId}`,{
+      lifecycle:'agendado',status:'accepted',scheduleDate:date,scheduleTime:time,
+      appointmentId:newId,updatedAt:now.toISOString()
+    },{merge:true});
+    return ok({appointmentId:newId,date,time},'Horário reservado. Nada foi cobrado.');
+  });
+  if(result.ok&&!result.data.already&&ctx.notify){
+    try { await ctx.notify(providerId,'Agendamento',`${date} às ${time}`,'agenda'); } catch(_){}
   }
+  return result;
 }
 
-async function reagendarServico(data, ctx) {
-  const blocked = needConfirm(data, ctx);
-  if (blocked) return blocked;
-  const appointmentId = clip(data.appointmentId, 80);
-  const date = clip(data.date, 20);
-  const time = clip(data.time, 8);
-  const current = await ctx.db.get(`appointments/${appointmentId}`);
-  if (!current) return fail('not-found', 'Agendamento não encontrado.');
-  if (current.clientId !== ctx.uid && current.providerId !== ctx.uid && !ctx.isAdmin) {
-    return fail('permission-denied', 'Sem permissão.');
-  }
-  const slotId = `${current.providerId}_${date}_${time}`.replace(/[^\w\-]+/g, '_');
-  const lock = await ctx.db.get(`scheduleLocks/${slotId}`);
-  if (lock && lock.status === 'held' && lock.appointmentId !== appointmentId) {
-    return fail('failed-precondition', 'O novo horário está ocupado.');
-  }
-  await ctx.db.set(`appointments/${appointmentId}`, {
-    date,
-    time,
-    status: 'scheduled',
-    rescheduledAt: ctx.now().toISOString(),
-    reminderSentAt: null,
-  }, { merge: true });
-  await ctx.db.set(`scheduleLocks/${slotId}`, {
-    status: 'held',
-    clientId: current.clientId,
-    providerId: current.providerId,
-    appointmentId,
-    date,
-    time,
-  }, { merge: true });
-  return ok({ appointmentId, date, time }, 'Horário atualizado.');
+async function reagendarServico(data,ctx) {
+  const blocked=needConfirm(data,ctx); if(blocked)return blocked;
+  const id=clip(data.appointmentId,80),date=clip(data.date,20),time=clip(data.time,8),now=ctx.now();
+  if(!id||id.includes('/')||!validSlot(date,time,now))return fail('invalid-argument','Data ou horário inválido.');
+  return tx(ctx.db,async trx=>{
+    const current=await trx.get(`appointments/${id}`);
+    if(!current)return fail('not-found','Agendamento não encontrado.');
+    if(!scheduleActor(current,ctx))return fail('permission-denied','Sem permissão.');
+    if(terminalAppointment(current)||!current.providerId||current.status!=='scheduled')
+      return fail('failed-precondition','Só agendamento confirmado pode ser remarcado.');
+    const oldId=current.slotId||slotKey(current.providerId,current.date,current.time);
+    const newId=slotKey(current.providerId,date,time);
+    const old=await trx.get(`scheduleLocks/${oldId}`);
+    const next=oldId===newId?old:await trx.get(`scheduleLocks/${newId}`);
+    const order=current.orderId?await trx.get(`orders/${current.orderId}`):null;
+    if(current.orderId&&(!order||order.clientId!==current.clientId||order.providerId!==current.providerId||order.status!=='accepted'||order.appointmentId!==id))
+      return fail('failed-precondition','Vínculo do pedido exige revisão.');
+    if(next?.status==='held'&&next.appointmentId!==id)return fail('failed-precondition','O novo horário está ocupado.');
+    if(oldId===newId && old?.status==='held' && old.appointmentId===id)
+      return ok({already:true,appointmentId:id,date,time},'Horário já reservado.');
+    if(old?.status==='held'&&old.appointmentId===id&&oldId!==newId)
+      trx.set(`scheduleLocks/${oldId}`,{status:'released',releasedAt:now.toISOString()},{merge:true});
+    trx.set(`scheduleLocks/${newId}`,{status:'held',clientId:current.clientId,providerId:current.providerId,appointmentId:id,date,time});
+    trx.set(`appointments/${id}`,{date,time,slotId:newId,status:'scheduled',rescheduledAt:now.toISOString(),reminderSentAt:null},{merge:true});
+    if(current.orderId)trx.set(`orders/${current.orderId}`,{scheduleDate:date,scheduleTime:time,updatedAt:now.toISOString()},{merge:true});
+    return ok({appointmentId:id,date,time},'Horário atualizado.');
+  });
+}
+async function cancelarAgendamento(data,ctx) {
+  const blocked=needConfirm(data,ctx); if(blocked)return blocked;
+  const id=clip(data.appointmentId,80),now=ctx.now();
+  if(!id||id.includes('/'))return fail('invalid-argument','Agendamento inválido.');
+  return tx(ctx.db,async trx=>{
+    const current=await trx.get(`appointments/${id}`);
+    if(!current)return fail('not-found','Agendamento não encontrado.');
+    if(!scheduleActor(current,ctx))return fail('permission-denied','Sem permissão.');
+    if(current.status==='cancelled')return ok({already:true,appointmentId:id},'Agendamento já cancelado.');
+    if(terminalAppointment(current))return fail('failed-precondition','Agendamento encerrado.');
+    const key=current.slotId||(current.providerId&&current.date&&current.time?slotKey(current.providerId,current.date,current.time):null);
+    const lock=key?await trx.get(`scheduleLocks/${key}`):null;
+    const order=current.orderId?await trx.get(`orders/${current.orderId}`):null;
+    if(current.orderId&&(!order||order.clientId!==current.clientId||order.providerId!==current.providerId||order.status!=='accepted'||order.appointmentId!==id))
+      return fail('failed-precondition','Vínculo do pedido exige revisão.');
+    if(lock?.status==='held'&&lock.appointmentId===id)
+      trx.set(`scheduleLocks/${key}`,{status:'released',releasedAt:now.toISOString()},{merge:true});
+    trx.set(`appointments/${id}`,{status:'cancelled',cancelledAt:now.toISOString()},{merge:true});
+    if(current.orderId)trx.set(`orders/${current.orderId}`,{lifecycle:'aguardando_confirmacao',appointmentId:null,scheduleDate:null,scheduleTime:null,updatedAt:now.toISOString()},{merge:true});
+    return ok({appointmentId:id},'Agendamento cancelado. Nenhum pagamento foi alterado.');
+  });
 }
 
 async function consultarPedido(data, ctx) {
@@ -564,6 +563,11 @@ async function solicitarCancelamento(data, ctx) {
   if (blocked) return blocked;
   const found = await ownOrder(ctx, data.orderId);
   if (found.error) return found.error;
+  if(found.order.type==='marketplace') {
+    try { const result=await marketplace.service(ctx.db,()=>ctx.now().toISOString()).action(ctx.uid,{orderId:clip(data.orderId,80),action:'cancel',reason:data.reason},ctx.isAdmin);
+      return ok(result,'Pedido cancelado. Estoque liberado; nada foi cobrado.');
+    } catch(e) {if(e instanceof marketplace.MarketError)return fail(e.code,e.message);throw e;}
+  }
   const from = found.order.lifecycle || 'criada';
   if (from === 'cancelado' || from === 'avaliado' || from === 'concluido') {
     return fail('failed-precondition', 'Este pedido não pode mais ser cancelado por aqui.');
@@ -608,43 +612,45 @@ async function consultarPlanos(data, ctx) {
   return ok({ plans: plans.plans || plans });
 }
 
-async function cadastrarAvaliacao(data, ctx) {
-  const found = await ownOrder(ctx, data.orderId);
-  if (found.error) return found.error;
-  if (found.role !== 'client' && !ctx.isAdmin) return fail('permission-denied', 'Só o cliente avalia este pedido.');
-  const life = found.order.lifecycle;
-  const done = life === 'concluido' || life === 'avaliado' || found.order.status === 'completed';
-  if (!done) return fail('failed-precondition', 'A avaliação só entra depois da conclusão confirmada.');
-  const stars = Number(data.stars);
-  if (!(stars >= 1 && stars <= 5)) return fail('invalid-argument', 'A nota vai de 1 a 5.');
-  const orderId = clip(data.orderId, 80);
-  const existing = await ctx.db.query('reviews', (d) => d.orderId === orderId && d.clientId === ctx.uid);
-  if (existing.length) return ok({ already: true, reviewId: existing[0].id }, 'Avaliação já registrada.');
-  const id = await ctx.db.add('reviews', {
-    orderId,
-    clientId: ctx.uid,
-    providerId: found.order.providerId,
-    stars,
-    comment: clip(data.comment, 800),
-    createdAt: ctx.now().toISOString(),
+async function cadastrarAvaliacao(data,ctx) {
+  const orderId=clip(data.orderId,80),stars=Number(data.stars),now=ctx.now().toISOString();
+  if(!/^[A-Za-z0-9_-]+$/.test(orderId)||!Number.isInteger(stars)||stars<1||stars>5)
+    return fail('invalid-argument','Pedido e nota inteira de 1 a 5 são obrigatórios.');
+  const id=orderId+'_'+ctx.uid;
+  return tx(ctx.db,async trx=>{
+    const order=await trx.get(`orders/${orderId}`),existing=await trx.get(`reviews/${id}`);
+    if(!order)return fail('not-found','Pedido não encontrado.');
+    if(order.clientId!==ctx.uid)return fail('permission-denied','Só o cliente avalia este pedido.');
+    if(order.status!=='completed'||!order.providerId)return fail('failed-precondition','A avaliação exige pedido concluído.');
+    if(existing||order.reviewed)return ok({already:true,reviewId:existing?id:null},'Avaliação já registrada.');
+    trx.set(`reviews/${id}`,{orderId,clientId:ctx.uid,providerId:order.providerId,stars,comment:clip(data.comment,800),createdAt:now});
+    trx.set(`orders/${orderId}`,{lifecycle:'avaliado',reviewed:true,updatedAt:now},{merge:true});
+    return ok({reviewId:id},'Avaliação gravada.');
   });
-  await touchOrder(ctx, orderId, { lifecycle: 'avaliado', reviewed: true }, 'Avaliação registrada');
-  return ok({ reviewId: id }, 'Avaliação gravada. A média do profissional é recalculada a partir das avaliações reais.');
 }
 
 async function atualizarStatusPedido(data, ctx) {
   const blocked = needConfirm(data, ctx);
   if (blocked) return blocked;
   const to = clip(data.lifecycle, 40);
+  if (to === 'avaliado') return fail('failed-precondition','Registre uma avaliação para encerrar o pedido.');
   if (!lifecycle.STATES.includes(to)) return fail('invalid-argument', 'Estado desconhecido.');
   const found = await ownOrder(ctx, data.orderId);
   if (found.error) return found.error;
+  if(found.order.type==='marketplace')return fail('failed-precondition','Use as ações próprias do pedido de marketplace.');
   const from = found.order.lifecycle || 'criada';
   if (from === to) return ok({ already: true, lifecycle: to }, 'O pedido já está neste estado.');
   if (!lifecycle.canMove(from, to)) return fail('failed-precondition', 'Transição de status inválida.');
   if (!lifecycle.actorMay(to, found.role)) return fail('permission-denied', 'Seu perfil não pode fazer esta mudança.');
-  if (to === 'concluido' && found.order.paymentStatus !== 'paid') {
-    return fail('failed-precondition', 'Não é possível concluir sem pagamento confirmado.');
+  if (to === 'concluido') {
+    const payment=found.order.transactionId?await ctx.db.get(`payments/${found.order.transactionId}`):null;
+    const proof=payment&&payment.userId===found.order.clientId&&orderPolicy.canPayout({
+      status:'completed',paymentStatus:found.order.paymentStatus,payoutProcessed:false,
+      providerId:found.order.providerId,price:found.order.price,orderId:clip(data.orderId,80),
+      paymentOrderId:payment.orderId,gatewayStatus:payment.status,paidAmount:payment.amount
+    });
+    if(!proof?.ok)return fail('failed-precondition','Não é possível concluir sem pagamento confirmado.');
+    // Repasse é operação distinta; este fluxo não dispara gateway.
   }
   await touchOrder(ctx, clip(data.orderId, 80), {
     lifecycle: to,
@@ -653,41 +659,30 @@ async function atualizarStatusPedido(data, ctx) {
   return ok({ orderId: clip(data.orderId, 80), lifecycle: to, paymentStatus: found.order.paymentStatus || 'unpaid' });
 }
 
-async function iniciarCobranca(data, ctx) {
-  const blocked = needConfirm(data, ctx);
-  if (blocked) return blocked;
-  const found = await ownOrder(ctx, data.orderId);
-  if (found.error) return found.error;
-  if (found.role !== 'client' && !ctx.isAdmin) return fail('permission-denied', 'Só o cliente inicia a cobrança.');
-  const method = clip(data.method, 20);
-  if (!payments.METHODS.includes(method)) return fail('invalid-argument', 'Método inválido. Use pix, cartao ou boleto.');
-  const orderId = clip(data.orderId, 80);
-  const key = clip(data.idempotencyKey, 80) || `${ctx.uid}:${orderId}:${method}`;
-  const prev = await ctx.db.query('paymentIntents', (d) => d.idempotencyKey === key && d.userId === ctx.uid);
-  if (prev.length) {
-    return ok({ already: true, intentId: prev[0].id, approved: false, status: prev[0].data.status }, 'Cobrança já registrada. Nada foi cobrado de novo.');
-  }
-  const charge = payments.startCharge({
-    PAYMENT_PROVIDER: ctx.paymentProvider || 'mercadopago',
-    PAYMENTS_ENABLED: ctx.paymentsEnabled === true,
-    MERCADOPAGO_ACCESS_TOKEN: ctx.gatewayConfigured ? 'presente' : '',
-  }, { method, orderId });
-  const id = await ctx.db.add('paymentIntents', {
-    userId: ctx.uid,
-    orderId,
-    method,
-    idempotencyKey: key,
-    status: charge.ok ? 'pendente' : 'aguardando_credenciais',
-    approved: false,
-    amount: found.order.price || null,
-    createdAt: ctx.now().toISOString(),
+async function iniciarCobranca(data,ctx) {
+  const blocked=needConfirm(data,ctx);if(blocked)return blocked;
+  const method=clip(data.method,20),orderId=clip(data.orderId,80);
+  if(!payments.METHODS.includes(method)||!/^[A-Za-z0-9_-]+$/.test(orderId))
+    return fail('invalid-argument','Pedido ou método inválido.');
+  // Same order + client + method always references one local intent.
+  const id=createHash('sha256').update(JSON.stringify([ctx.uid,orderId,method])).digest('hex');
+  const charge=payments.startCharge({
+    PAYMENT_PROVIDER:ctx.paymentProvider||'mercadopago',PAYMENTS_ENABLED:ctx.paymentsEnabled===true,
+    MERCADOPAGO_ACCESS_TOKEN:ctx.gatewayConfigured?'presente':''
+  },{method,orderId});
+  return tx(ctx.db,async trx=>{
+    const order=await trx.get(`orders/${orderId}`),previous=await trx.get(`paymentIntents/${id}`);
+    if(!order)return fail('not-found','Pedido não encontrado.');
+    if(order.clientId!==ctx.uid)return fail('permission-denied','Só o cliente inicia cobrança.');
+    if(order.type==='marketplace'||!['accepted','inProgress'].includes(order.status)||order.paymentStatus==='paid'||
+       !Number.isFinite(Number(order.price))||Number(order.price)<=0)
+      return fail('failed-precondition','Pedido não disponível para cobrança.');
+    if(previous)return ok({already:true,intentId:id,approved:false,status:previous.status},'Intenção já registrada. Nada foi cobrado.');
+    const status=charge.code==='aguardando_credenciais'?'aguardando_credenciais':'aguardando_gateway';
+    trx.set(`paymentIntents/${id}`,{userId:ctx.uid,orderId,method,idempotencyKey:id,status,
+      approved:false,amount:Number(order.price),createdAt:ctx.now().toISOString()});
+    return {ok:false,code:charge.code,message:charge.message,data:{intentId:id,approved:false,status,method,orderId}};
   });
-  return {
-    ok: false,
-    code: charge.code,
-    message: charge.message,
-    data: { intentId: id, approved: false, status: 'aguardando_credenciais', method, orderId },
-  };
 }
 
 async function atualizarFeatureFlags(data, ctx) {
@@ -744,6 +739,7 @@ const TOOLS = {
   consultarAgenda,
   confirmarAgendamento,
   reagendarServico,
+  cancelarAgendamento,
   consultarPedido,
   acompanharPedido,
   consultarPagamento,
@@ -805,3 +801,4 @@ module.exports = {
   hasTool,
   PHOTO_DISCLAIMER,
 };
+

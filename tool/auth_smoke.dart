@@ -29,7 +29,7 @@ Future<Map<String, dynamic>> httpJson(
 }
 
 Future<void> main() async {
-  const projectId = 'servicoconecta';
+  const projectId = 'demo-carajas360';
   const apiKey = 'fake-api-key';
   final ts = DateTime.now().millisecondsSinceEpoch;
   final email = 'auth_smoke_$ts@test.com';
@@ -53,6 +53,7 @@ Future<void> main() async {
       {
         'fields': {
           'email': {'stringValue': email},
+          'type': {'stringValue': 'client'},
           'smoke': {'booleanValue': true},
           'uid': {'stringValue': uid},
         },

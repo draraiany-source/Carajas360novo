@@ -7,8 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 class _AllowHttpOverrides extends HttpOverrides {
   @override
   HttpClient createHttpClient(SecurityContext? context) {
-    return super.createHttpClient(context)
-      ..badCertificateCallback = (_, __, ___) => true;
+    return super.createHttpClient(context);
   }
 }
 
@@ -83,18 +82,19 @@ void main() {
   HttpOverrides.global = _AllowHttpOverrides();
 
   test('auth lifecycle against Auth+Firestore emulators', () async {
-    final reachable = await _authEmulatorReachable();
-    if (!reachable) {
-      // Ambiente sem emuladores: não falha a suíte unitária local/CI.
-      // Rode com Auth em :9099 e Firestore em :8080 para executar de fato.
-      markTestSkipped(
-          'Auth emulator not reachable on localhost:9099');
+    if (Platform.environment['RUN_AUTH_FLOW_EMULATOR'] != '1') {
+      markTestSkipped('Explicit emulator opt-in required');
       return;
     }
+    expect(Platform.environment['GCLOUD_PROJECT'], 'demo-carajas360');
+    expect(Platform.environment['FIRESTORE_EMULATOR_HOST'], '127.0.0.1:8080');
+    expect(Platform.environment['FIREBASE_AUTH_EMULATOR_HOST'], '127.0.0.1:9099');
+    expect(await _authEmulatorReachable(), isTrue,
+        reason: 'Requested Auth emulator must be reachable');
 
     // firebase_core needs platform channels; unit tests run on the Dart VM.
     // Exercise Auth+Firestore emulators via REST (full product auth lifecycle).
-    const projectId = 'servicoconecta';
+    const projectId = 'demo-carajas360';
     const apiKey = 'fake-api-key';
     final ts = DateTime.now().millisecondsSinceEpoch;
     final email = 'auth_flow_$ts@test.com';
@@ -261,7 +261,55 @@ void main() {
       );
       _pass('wrong password rejected ($message)');
 
-      // 7) clear token again (logout)
+      // 7) Real reset in the emulator, never send email externally.
+      final recoveryUri = Uri.parse(
+        'http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=$apiKey',
+      );
+      final resetUri = Uri.parse(
+        'http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:resetPassword?key=$apiKey',
+      );
+      await _httpJson('POST', recoveryUri, {
+        'requestType': 'PASSWORD_RESET',
+        'email': email,
+      });
+      final codes = await _httpJson('GET', Uri.parse(
+        'http://127.0.0.1:9099/emulator/v1/projects/$projectId/oobCodes',
+      ), null);
+      final match = (codes['oobCodes'] as List<dynamic>)
+          .where((x) => x['email'] == email && x['requestType'] == 'PASSWORD_RESET')
+          .single as Map<String, dynamic>;
+      final code = match['oobCode'] as String;
+      expect(code, isNotEmpty);
+      final verified = await _httpJson('POST', resetUri, {'oobCode': code});
+      expect(verified['email'], email);
+      _pass('password recovery code validated for correct account');
+      const newPassword = 'NovaSenhaQA456!';
+      await _httpJson('POST', resetUri, {
+        'oobCode': code,
+        'newPassword': newPassword,
+      });
+      await _httpJson('POST', resetUri, {
+        'oobCode': code,
+        'newPassword': wrongPassword,
+      }, expectError: true);
+      _pass('reset code cannot be reused');
+      await _httpJson('POST', signInUri, {
+        'email': email,
+        'password': password,
+        'returnSecureToken': true,
+      }, expectError: true);
+      final renewed = await _httpJson('POST', signInUri, {
+        'email': email,
+        'password': newPassword,
+        'returnSecureToken': true,
+      });
+      expect(renewed['localId'], uid);
+      final restoredProfile = await _httpJson('GET', docUri, null,
+          bearer: renewed['idToken'] as String);
+      expect((restoredProfile['fields'] as Map)['email']['stringValue'], email);
+      _pass('old password rejected, new password restores same profile');
+
+      // 8) clear token again (logout)
       idToken = '';
       _pass('signOut simulation again: discarded idToken (logout)');
 

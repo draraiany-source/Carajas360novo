@@ -233,3 +233,112 @@ test('whatsapp e suporte não inventam envio', async () => {
   const ticket = await run('abrirChamadoSuporte', { message: 'Preciso de ajuda no pedido.' }, ctx(db));
   assert.equal(ticket.ok, true);
 });
+
+
+test('duas confirmações simultâneas criam um pedido e uma solicitação',async()=>{
+  const db=seed(),c=ctx(db);
+  const d=await run('criarRascunhoSolicitacao',{category:'pedreiro',title:'QA',description:'QA'},c);
+  const data={draftId:d.data.draftId,confirmed:true};
+  const [a,b]=await Promise.all([run('confirmarSolicitacao',data,c),run('confirmarSolicitacao',data,c)]);
+  assert.ok(a.ok&&b.ok);assert.equal(a.data.orderId,b.data.orderId);
+  assert.equal((await db.query('orders',()=>true)).length,1);
+  assert.equal((await db.query('resolveRequests',()=>true)).length,1);
+});
+const slot={providerId:'p1',date:'2026-12-01',time:'09:00',confirmed:true};
+test('concorrência de clientes para o mesmo horário: uma reserva, sem órfãos',async()=>{
+  const db=seed();const [a,b]=await Promise.all([
+    run('confirmarAgendamento',slot,ctx(db)),
+    run('confirmarAgendamento',slot,ctx(db,{uid:'u2'}))
+  ]);
+  assert.equal([a,b].filter(r=>r.ok).length,1);
+  assert.equal((await db.query('appointments',()=>true)).length,1);
+  assert.equal((await db.query('scheduleLocks',()=>true)).length,1);
+});
+test('repetição pelo mesmo cliente devolve a reserva existente e só notifica uma vez',async()=>{
+  const db=seed(),c=ctx(db);const [a,b]=await Promise.all([
+    run('confirmarAgendamento',slot,c),run('confirmarAgendamento',slot,c)]);
+  assert.equal(a.data.appointmentId,b.data.appointmentId);
+  assert.equal(c.notes.length,1);
+});
+test('datas impossíveis, passadas, horas inválidas e autoagendamento são recusados',async()=>{
+  const db=seed();for(const overrides of [{date:'2026-02-30'},{date:'2026-11-01'},{time:'25:00'},{providerId:'u1'}])
+    assert.equal((await run('confirmarAgendamento',{...slot,...overrides},ctx(db))).ok,false);
+  assert.equal((await db.query('appointments',()=>true)).length,0);
+});
+test('saúde exige registro profissional verificado mesmo quando prestador está ativo',async()=>{
+  const db=seed();const r=await run('confirmarAgendamento',{...slot,category:'medico'},ctx(db));
+  assert.equal(r.ok,false);assert.match(r.message,/registro profissional/i);
+});
+test('pedido de outro cliente não pode receber horário nem ser alterado',async()=>{
+  const db=seed();await db.set('orders/foreign',{clientId:'u2',providerId:'p1',status:'accepted',lifecycle:'aceito',paymentStatus:'unpaid'});
+  const r=await run('confirmarAgendamento',{...slot,orderId:'foreign'},ctx(db));
+  assert.equal(r.ok,false);assert.equal((await db.get('orders/foreign')).lifecycle,'aceito');
+  assert.equal((await db.query('appointments',()=>true)).length,0);
+});
+test('um pedido só tem uma reserva; remarcação atualiza pedido e libera horário anterior',async()=>{
+  const db=seed(),c=ctx(db);
+  await db.set('orders/one',{clientId:'u1',providerId:'p1',status:'accepted',lifecycle:'aceito',paymentStatus:'unpaid'});
+  const a=await run('confirmarAgendamento',{...slot,orderId:'one'},c);
+  assert.ok(a.ok);
+  assert.equal((await run('confirmarAgendamento',{...slot,orderId:'one',time:'10:00'},c)).ok,false);
+  const re=await run('reagendarServico',{appointmentId:a.data.appointmentId,date:slot.date,time:'10:00',confirmed:true},c);
+  assert.ok(re.ok);assert.equal((await db.get('orders/one')).scheduleTime,'10:00');
+  assert.equal((await db.get('scheduleLocks/p1_2026-12-01_09_00')).status,'released');
+  assert.ok((await run('confirmarAgendamento',slot,ctx(db,{uid:'u2'}))).ok);
+});
+test('remarcar para horário ocupado preserva os dois agendamentos',async()=>{
+  const db=seed(),c=ctx(db);const a=await run('confirmarAgendamento',slot,c);
+  await run('confirmarAgendamento',{...slot,time:'10:00'},ctx(db,{uid:'u2'}));
+  const r=await run('reagendarServico',{appointmentId:a.data.appointmentId,date:slot.date,time:'10:00',confirmed:true},c);
+  assert.equal(r.ok,false);assert.equal((await db.get('appointments/'+a.data.appointmentId)).time,slot.time);
+});
+test('cancelamento autorizado libera horário e terceiro não cancela',async()=>{
+  const db=seed(),c=ctx(db);const a=await run('confirmarAgendamento',slot,c);
+  const data={appointmentId:a.data.appointmentId,confirmed:true};
+  assert.equal((await run('cancelarAgendamento',data,ctx(db,{uid:'u3'}))).ok,false);
+  assert.ok((await run('cancelarAgendamento',data,c)).ok);
+  assert.equal((await db.get('appointments/'+a.data.appointmentId)).status,'cancelled');
+  assert.equal((await run('cancelarAgendamento',data,c)).data.already,true);
+  assert.ok((await run('confirmarAgendamento',slot,ctx(db,{uid:'u2'}))).ok);
+});
+test('fixture de transação descarta gravações se houver falha',async()=>{
+  const db=seed();await assert.rejects(db.runTransaction(async tx=>{tx.set('orders/o',{status:'pending'});throw Error('falha')}));
+  assert.equal(await db.get('orders/o'),null);
+});
+test('orçamento rejeitado ou pedido pago não pode ser contratado novamente',async()=>{
+  const db=seed(),c=ctx(db);await db.set('resolveRequests/r',{clientId:'u1',orderId:'o',status:'open'});
+  await db.set('orders/o',{clientId:'u1',status:'pending',paymentStatus:'paid'});
+  await db.set('resolveProposals/a',{requestId:'r',providerId:'p1',status:'sent',total:100});
+  const data={requestId:'r',proposalId:'a',confirmed:true};
+  assert.equal((await run('aceitarOrcamento',data,c)).ok,false);
+  await db.set('orders/o',{paymentStatus:'unpaid'},{merge:true});
+  await db.set('resolveProposals/a',{status:'rejected'},{merge:true});
+  assert.equal((await run('aceitarOrcamento',data,c)).ok,false);
+});
+test('intenções simultâneas de cobrança não duplicam nem aprovam o pagamento',async()=>{
+  const db=seed(),c=ctx(db);
+  await db.set('orders/one',{clientId:'u1',status:'accepted',paymentStatus:'unpaid',price:100});
+  const [a,b]=await Promise.all([
+    run('iniciarCobranca',{orderId:'one',method:'pix',confirmed:true,idempotencyKey:'a'},c),
+    run('iniciarCobranca',{orderId:'one',method:'pix',confirmed:true,idempotencyKey:'b'},c)
+  ]);
+  assert.equal(a.data.intentId,b.data.intentId);
+  assert.equal((await db.query('paymentIntents',()=>true)).length,1);
+  assert.equal((await db.get('orders/one')).paymentStatus,'unpaid');
+  assert.equal(a.data.approved,false);assert.equal(b.data.approved,false);
+});
+test('avaliação concorrente usa o mesmo ID esperado pelo aplicativo e recusa nota fracionária',async()=>{
+ const db=seed(),c=ctx(db);await db.set('orders/o1',{clientId:'u1',providerId:'p1',status:'completed'});
+ assert.equal((await run('cadastrarAvaliacao',{orderId:'o1',stars:4.5},c)).ok,false);
+ const [a,b]=await Promise.all([run('cadastrarAvaliacao',{orderId:'o1',stars:5},c),run('cadastrarAvaliacao',{orderId:'o1',stars:5},c)]);
+ assert.ok(a.ok&&b.ok);assert.equal(a.data.reviewId,'o1_u1');assert.equal(b.data.reviewId,'o1_u1');
+ assert.equal((await db.query('reviews',()=>true)).length,1);
+});
+test('status pago sem registro de pagamento compatível não conclui pedido',async()=>{
+ const db=seed(),c=ctx(db);await db.set('orders/o1',{clientId:'u1',providerId:'p1',status:'inProgress',lifecycle:'aguardando_confirmacao_conclusao',paymentStatus:'paid',transactionId:'x',price:100});
+ const data={orderId:'o1',lifecycle:'concluido',confirmed:true};
+ assert.equal((await run('atualizarStatusPedido',data,c)).ok,false);
+ await db.set('payments/x',{userId:'u1',orderId:'wrong',amount:100,status:'approved'});
+ assert.equal((await run('atualizarStatusPedido',data,c)).ok,false);
+ assert.equal((await db.get('orders/o1')).status,'inProgress');
+});

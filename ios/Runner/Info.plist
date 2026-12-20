@@ -2,9 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>CFBundleDisplayName</key><string>ServiçoConecta</string>
+	<key>CFBundleDisplayName</key><string>Carajás 360</string>
 	<key>CFBundleIdentifier</key><string>br.com.servicoconecta</string>
-	<key>CFBundleName</key><string>ServicoConecta</string>
+	<key>CFBundleName</key><string>Carajás 360</string>
 	<key>CFBundleShortVersionString</key><string>$(FLUTTER_BUILD_NAME)</string>
 	<key>CFBundleVersion</key><string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>CFBundlePackageType</key><string>APPL</string>

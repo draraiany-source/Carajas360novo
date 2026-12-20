@@ -57,7 +57,7 @@ Future<void> main() async {
       debugPrint('PushSvc.init: $e');
     }
     // Crashlytics nao e suportado no Web — usa handlers locais nesse caso.
-    if (!kIsWeb) {
+    if (!kIsWeb && RuntimeConfig.appEnv == 'prod') {
       FlutterError.onError =
           FirebaseCrashlytics.instance.recordFlutterFatalError;
       PlatformDispatcher.instance.onError = (error, stack) {
@@ -96,7 +96,7 @@ class ServicoConectaApp extends StatelessWidget {
           theme: AppTheme.light,
           darkTheme: AppTheme.dark,
           themeMode: themeMode,
-          navigatorObservers: firebaseOk
+          navigatorObservers: firebaseOk && RuntimeConfig.appEnv == 'prod'
               ? [
                   FirebaseAnalyticsObserver(
                       analytics: FirebaseAnalytics.instance)

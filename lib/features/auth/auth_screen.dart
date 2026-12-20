@@ -335,6 +335,7 @@ class _LoginState extends State<LoginScreen>
   }
 
   void _err(String m) {
+    if (!mounted) return;
     setState(() => _loading = false);
     snack(context, m, bg: AppColors.error);
   }
@@ -378,6 +379,7 @@ class _LoginState extends State<LoginScreen>
   }
 
   Future<void> _signInEmail() async {
+    if (_loading || !mounted) return;
     final email = _emailCtrl.text.trim();
     final pass = _passCtrl.text;
     if (email.isEmpty || pass.isEmpty) {
@@ -388,6 +390,7 @@ class _LoginState extends State<LoginScreen>
       _err('Digite um e-mail válido');
       return;
     }
+    FocusScope.of(context).unfocus();
     setState(() => _loading = true);
     try {
       final cred = await AuthService.signInEmail(email, pass);
@@ -503,9 +506,11 @@ class _LoginState extends State<LoginScreen>
                                   Tab(text: 'E-mail')
                                 ])),
                         const SizedBox(height: 22),
-                        SizedBox(
-                            height: _otpSent ? 280 : 230,
-                            child: TabBarView(controller: _tab, children: [
+                        // Conteúdo expande na rolagem externa, inclusive com
+                        // teclado, textos ampliados e telas pequenas.
+                        AnimatedBuilder(
+                            animation: _tab,
+                            builder: (context, _) => <Widget>[
                               Column(children: [
                                 if (!_otpSent) ...[
                                   const Align(
@@ -593,6 +598,8 @@ class _LoginState extends State<LoginScreen>
                               Column(children: [
                                 TextFormField(
                                     controller: _emailCtrl,
+                                    enabled: !_loading,
+                                    textInputAction: TextInputAction.next,
                                     keyboardType: TextInputType.emailAddress,
                                     decoration: const InputDecoration(
                                         hintText: 'seu@email.com',
@@ -601,7 +608,12 @@ class _LoginState extends State<LoginScreen>
                                 const SizedBox(height: 10),
                                 TextFormField(
                                     controller: _passCtrl,
+                                    enabled: !_loading,
                                     obscureText: !_passVis,
+                                    textInputAction: TextInputAction.done,
+                                    onFieldSubmitted: (_) {
+                                      if (!_loading) _signInEmail();
+                                    },
                                     decoration: InputDecoration(
                                         hintText: 'Senha',
                                         prefixIcon:
@@ -628,7 +640,7 @@ class _LoginState extends State<LoginScreen>
                                           try {
                                             await AuthService.resetPassword(
                                                 email);
-                                            if (mounted) {
+                                            if (context.mounted) {
                                               snack(context,
                                                   'E-mail de recuperação enviado!',
                                                   bg: AppColors.secondary);
@@ -657,8 +669,9 @@ class _LoginState extends State<LoginScreen>
                                                         strokeWidth: 2))
                                             : const Text('Entrar'))),
                                 const SizedBox(height: 8),
-                                Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
+                                Wrap(
+                                    alignment: WrapAlignment.center,
+                                    crossAxisAlignment: WrapCrossAlignment.center,
                                     children: [
                                       const Text('Não tem conta? ',
                                           style: TextStyle(
@@ -679,7 +692,7 @@ class _LoginState extends State<LoginScreen>
                                   child: const Text('Explorar sem entrar'),
                                 ),
                               ]),
-                            ])),
+                            ][_tab.index]),
                         const SizedBox(height: 16),
                         Row(children: [
                           const Expanded(child: Divider()),
@@ -1578,3 +1591,4 @@ class _GlassIconButton extends StatelessWidget {
     );
   }
 }
+

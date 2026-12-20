@@ -435,12 +435,16 @@ class AppointmentsScreen extends StatelessWidget {
                                     alignment: Alignment.centerRight,
                                     child: TextButton(
                                       onPressed: () async {
-                                        await FS.cancelAppointment(
-                                            a['id'] as String);
-                                        if (context.mounted)
-                                          snack(
-                                              context, 'Agendamento cancelado',
-                                              bg: AppColors.error);
+                                        try {
+                                          await FS.cancelAppointment(a['id'] as String);
+                                          if (context.mounted) {
+                                            snack(context, 'Agendamento cancelado', bg: AppColors.secondary);
+                                          }
+                                        } catch (_) {
+                                          if (context.mounted) {
+                                            snack(context, 'Não foi possível cancelar. O horário permanece registrado.', bg: AppColors.error);
+                                          }
+                                        }
                                       },
                                       child: const Text('Cancelar',
                                           style: TextStyle(

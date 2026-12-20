@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <!-- APK QA separado: tráfego local somente por configuração debug. -->
+    <application android:label="Carajás 360 QA"
+        android:networkSecurityConfig="@xml/network_security_config_qa"
+        tools:replace="android:label" />
+</manifest>

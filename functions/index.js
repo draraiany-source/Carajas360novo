@@ -1,26 +1,27 @@
 /**
  * Carajás 360 — Cloud Functions (staging-safe)
  *
- * Pagamentos reais (Mercado Pago) só rodam se:
- *   PAYMENTS_ENABLED=true  E  MERCADOPAGO_ACCESS_TOKEN no env/Secret Manager.
+ * Pagamentos reais exigem projeto oficial, APP_ENV=prod, PAYMENTS_ENABLED=true
+ * e MERCADOPAGO_ACCESS_TOKEN no env/Secret Manager; emuladores nunca habilitam.
  * Por padrão o gateway real permanece DESLIGADO.
  */
 const functions = require('firebase-functions');
 const admin = require('firebase-admin');
 const axios = require('axios');
 const policy = require('./orderPolicy');
+const { realPaymentsEnabled, realIntegrationsAllowed, realPushEnabled, marketplaceSimulationEnabled } = require('./environmentPolicy');
 const tia = require('./ai/handlers');
 
 admin.initializeApp();
 const db = admin.firestore();
 
 const REGION = 'us-central1';
-const PAYMENTS_ENABLED = process.env.PAYMENTS_ENABLED === 'true';
+const PAYMENTS_ENABLED = realPaymentsEnabled(process.env);
 const ENFORCE_APP_CHECK = process.env.ENFORCE_APP_CHECK === 'true';
 const ALLOWED_PROFILE_TYPES = ['client', 'provider', 'deliverer', 'company'];
 
 function getMpToken() {
-  return process.env.MERCADOPAGO_ACCESS_TOKEN || '';
+  return PAYMENTS_ENABLED ? process.env.MERCADOPAGO_ACCESS_TOKEN || '' : '';
 }
 
 function httpsError(code, message) {
@@ -100,7 +101,7 @@ async function canNotifyTarget(callerUid, targetUid) {
 }
 
 async function adjustWalletTx(tx, uid, type, amount, description, icon, extra) {
-  if (!uid || !(amount > 0)) {
+  if (!uid || !Number.isFinite(amount) || !(amount > 0)) {
     throw httpsError('invalid-argument', 'Parâmetros de carteira inválidos');
   }
   const walletRef = db.collection('wallets').doc(uid);
@@ -149,6 +150,53 @@ function publicPaymentView(pay, id) {
   };
 }
 
+const marketplace=require('./marketplace');
+function marketService(){return marketplace.service(withTransaction(db,tiaDb()),()=>admin.firestore.FieldValue.serverTimestamp());}
+async function marketCall(action){
+  try { return await action(); }
+  catch(e) { if(e instanceof marketplace.MarketError)throw httpsError(e.code,e.message);throw httpsError('internal','Não foi possível concluir a operação do marketplace.'); }
+}
+exports.createMarketplaceOrder=functions.region(REGION).https.onCall(async(data,context)=>{
+  const auth=requireAuth(context);
+  await enforceRateLimit(auth.uid,'marketCheckout',12,60*1000);
+  return marketCall(()=>marketService().checkout(auth.uid,data));
+});
+exports.saveMarketplaceProduct=functions.region(REGION).https.onCall(async(data,context)=>{
+  const auth=requireAuth(context);
+  return marketCall(()=>marketService().saveProduct(auth.uid,data));
+});
+exports.archiveMarketplaceProduct=functions.region(REGION).https.onCall(async(data,context)=>{
+  const auth=requireAuth(context);
+  return marketCall(()=>marketService().archive(auth.uid,data));
+});
+
+// Nenhum gateway, saldo, pagamento ou pedido real é alterado.
+exports.simulateMarketplacePayment=functions.region(REGION).https.onCall(async(data,context)=>{
+  if (!marketplaceSimulationEnabled(process.env))
+    throw httpsError('failed-precondition','Simulação disponível somente no emulador local autorizado.');
+  const auth=requireAuth(context);
+  await enforceRateLimit(auth.uid,'marketSimulation',30,60*1000);
+  return marketCall(()=>require('./marketplaceSimulation').service(withTransaction(db,tiaDb())).run(auth.uid,data));
+});
+
+exports.simulateMarketplaceFulfillment=functions.region(REGION).https.onCall(async(data,context)=>{
+  if (!marketplaceSimulationEnabled(process.env))
+    throw httpsError('failed-precondition','Logística fictícia disponível somente no emulador local autorizado.');
+  const auth=requireAuth(context);
+  await enforceRateLimit(auth.uid,'marketFulfillment',30,60*1000);
+  return marketCall(()=>require('./marketplaceFulfillment').service(withTransaction(db,tiaDb())).run(auth.uid,data));
+});
+
+// Leitura opcional, somente após habilitação explícita e fonte confiável.
+exports.getDeliveryTracking=functions.region(REGION).https.onCall(async(data,context)=>{
+  const auth=requireAuth(context);
+  if (!(marketplaceSimulationEnabled(process.env) ||
+      (realIntegrationsAllowed(process.env) && process.env.TRACKING_READ_ENABLED==='true')))
+    return {available:false,reason:'disabled'};
+  await enforceRateLimit(auth.uid,'deliveryTrackingRead',30,60*1000);
+  return marketCall(()=>require('./deliveryTracking').service(withTransaction(db,tiaDb())).read(auth.uid,data));
+});
+
 exports.transitionOrder = functions.region(REGION).https.onCall(async (data, context) => {
   const auth = requireAuth(context);
   const orderId = String(data?.orderId || '');
@@ -157,11 +205,19 @@ exports.transitionOrder = functions.region(REGION).https.onCall(async (data, con
     throw httpsError('invalid-argument', 'orderId e action obrigatórios');
   }
 
+  const initial=await db.collection('orders').doc(orderId).get();
+  if(initial.exists&&initial.data().type==='marketplace'){
+    await enforceRateLimit(auth.uid,'marketAction',30,60*1000);
+    const adminUser=await isAdmin(auth);
+    return marketCall(()=>marketService().action(auth.uid,{orderId,action,reason:data?.reason},adminUser));
+  }
+
   const result = await db.runTransaction(async (tx) => {
     const orderRef = db.collection('orders').doc(orderId);
     const snap = await tx.get(orderRef);
     if (!snap.exists) throw httpsError('not-found', 'Pedido não encontrado');
     const order = snap.data();
+    if (order.type === 'marketplace') throw httpsError('failed-precondition', 'Pagamento/fluxo financeiro do marketplace ainda bloqueado para homologação');
     const from = order.status || 'pending';
     const to = policy.targetStatus(action);
     const paymentStatus = order.paymentStatus || 'unpaid';
@@ -179,10 +235,14 @@ exports.transitionOrder = functions.region(REGION).https.onCall(async (data, con
     };
 
     if (action === 'accept') {
+      const providerSnap = await tx.get(db.collection('providers').doc(auth.uid));
+      if (!providerSnap.exists || providerSnap.data().verified !== true || providerSnap.data().active !== true) {
+        throw httpsError('permission-denied', 'Prestador não disponível ou não validado');
+      }
       updates.providerId = order.providerId || auth.uid;
       updates.acceptedAt = admin.firestore.FieldValue.serverTimestamp();
       const quoted = Number(data?.price);
-      if (!(Number(order.price) > 0) && quoted > 0) {
+      if (!(Number(order.price) > 0) && Number.isFinite(quoted) && quoted > 0) {
         updates.price = policy.round2(quoted);
       }
     }
@@ -216,6 +276,7 @@ exports.transitionOrder = functions.region(REGION).https.onCall(async (data, con
           throw httpsError('failed-precondition', 'Pagamento não confirmado');
         }
         const pay = paySnap.data();
+        if (pay.userId !== order.clientId || pay.purpose !== 'order') throw httpsError('failed-precondition', 'Pagamento de titularidade ou finalidade divergente');
         const decision = policy.canPayout({
           status: 'completed',
           paymentStatus,
@@ -298,6 +359,7 @@ exports.processPayout = functions.region(REGION).https.onCall(async (data, conte
     const snap = await tx.get(orderRef);
     if (!snap.exists) throw httpsError('not-found', 'Pedido não encontrado');
     const order = snap.data();
+    if (order.type === 'marketplace') throw httpsError('failed-precondition', 'Pagamento/fluxo financeiro do marketplace ainda bloqueado para homologação');
     if (order.clientId !== auth.uid && order.providerId !== auth.uid && !adminUser) {
       throw httpsError('permission-denied', 'Sem permissão');
     }
@@ -309,6 +371,7 @@ exports.processPayout = functions.region(REGION).https.onCall(async (data, conte
     const paySnap = await tx.get(db.collection('payments').doc(String(paymentId)));
     if (!paySnap.exists) throw httpsError('failed-precondition', 'Pagamento não confirmado');
     const pay = paySnap.data();
+    if (pay.userId !== order.clientId || pay.purpose !== 'order') throw httpsError('failed-precondition', 'Pagamento de titularidade ou finalidade divergente');
     const decision = policy.canPayout({
       status: order.status,
       paymentStatus: order.paymentStatus || 'unpaid',
@@ -323,6 +386,10 @@ exports.processPayout = functions.region(REGION).https.onCall(async (data, conte
     if (!decision.ok) {
       throw httpsError('failed-precondition', 'Repasse recusado: ' + decision.reason);
     }
+    await adjustWalletTx(
+      tx, order.providerId, 'credit', decision.providerAmount,
+      'Pagamento por serviço concluído', '💰', { orderId },
+    );
     tx.update(orderRef, {
       payoutProcessed: true,
       payoutStatus: 'done',
@@ -331,10 +398,6 @@ exports.processPayout = functions.region(REGION).https.onCall(async (data, conte
       platformFee: decision.commission,
       providerAmount: decision.providerAmount,
     });
-    await adjustWalletTx(
-      tx, order.providerId, 'credit', decision.providerAmount,
-      'Pagamento por serviço concluído', '💰', { orderId },
-    );
     tx.set(db.collection('financialAudits').doc(), {
       orderId,
       userId: auth.uid,
@@ -363,12 +426,17 @@ exports.payOrderWithWallet = functions.region(REGION).https.onCall(async (data, 
     const snap = await tx.get(orderRef);
     if (!snap.exists) throw httpsError('not-found', 'Pedido não encontrado');
     const order = snap.data();
+    if (order.type === 'marketplace') throw httpsError('failed-precondition', 'Pagamento/fluxo financeiro do marketplace ainda bloqueado para homologação');
     if (order.clientId !== auth.uid) throw httpsError('permission-denied', 'Só o cliente pode pagar');
+    if (!['accepted', 'inProgress'].includes(order.status)) {
+      throw httpsError('failed-precondition', 'Pedido ainda não está disponível para pagamento');
+    }
     if ((order.paymentStatus || 'unpaid') === 'paid') {
       return { ok: true, already: true, paymentStatus: 'paid' };
     }
+    if (order.paymentStatus === 'pending') throw httpsError('failed-precondition', 'Já existe cobrança em andamento');
     const amount = Number(order.price);
-    if (!(amount > 0)) throw httpsError('failed-precondition', 'Pedido sem preço definido');
+    if (!Number.isFinite(amount) || !(amount > 0)) throw httpsError('failed-precondition', 'Pedido sem preço definido');
     const paymentId = `wallet_${orderId}`;
     await adjustWalletTx(tx, auth.uid, 'debit', amount, `Pagamento pedido ${orderId}`, '👜', { orderId });
     tx.set(db.collection('payments').doc(paymentId), {
@@ -412,9 +480,12 @@ exports.generatePix = functions.region(REGION).https.onCall(async (data, context
     const orderSnap = await db.collection('orders').doc(orderId).get();
     if (!orderSnap.exists) throw httpsError('not-found', 'Pedido não encontrado');
     const order = orderSnap.data();
+    if (order.type === 'marketplace') throw httpsError('failed-precondition', 'Pagamento/fluxo financeiro do marketplace ainda bloqueado para homologação');
     if (order.clientId !== auth.uid) throw httpsError('permission-denied', 'Pedido de outro usuário');
+    if (!['accepted','inProgress'].includes(order.status) || ['paid','pending'].includes(order.paymentStatus))
+      throw httpsError('failed-precondition', 'Pedido não disponível ou já possui cobrança');
     amount = Number(order.price);
-    if (!(amount > 0)) throw httpsError('failed-precondition', 'Pedido sem preço definido');
+    if (!Number.isFinite(amount) || !(amount > 0)) throw httpsError('failed-precondition', 'Pedido sem preço definido');
     description = description || order.title || 'Pedido Carajás 360';
   } else {
     amount = Number(data?.amount);
@@ -485,6 +556,10 @@ exports.checkPayment = functions.region(REGION).https.onCall(async (data, contex
     throw httpsError('permission-denied', 'Pagamento de outro usuário');
   }
 
+  if (localData.orderId) {
+    const order = await db.collection('orders').doc(localData.orderId).get();
+    if (order.exists && order.data().type === 'marketplace') throw httpsError('failed-precondition', 'Reconciliação marketplace bloqueada para revisão');
+  }
   if (localData.method === 'wallet' || !PAYMENTS_ENABLED || !getMpToken()) {
     return publicPaymentView(localData, id);
   }
@@ -499,6 +574,23 @@ exports.checkPayment = functions.region(REGION).https.onCall(async (data, contex
     if (!snap.exists) return;
     const p = snap.data();
     if (status === 'approved' && p.status !== 'approved') {
+      if (!Number.isFinite(Number(response.data.transaction_amount)) || !Number.isFinite(Number(p.amount)) || Number(p.amount) <= 0 ||
+          Math.abs(Number(response.data.transaction_amount) - Number(p.amount)) > 0.009) {
+        throw httpsError('failed-precondition', 'Valor confirmado pelo gateway diverge do registro');
+      }
+      if (p.orderId) {
+        const orderSnap = await tx.get(db.collection('orders').doc(p.orderId));
+        if (!orderSnap.exists || orderSnap.data().type === 'marketplace' || orderSnap.data().clientId !== p.userId ||
+            orderSnap.data().transactionId !== String(id) ||
+            orderSnap.data().paymentStatus === 'paid' ||
+            !Number.isFinite(Number(orderSnap.data().price)) ||
+            Math.abs(Number(orderSnap.data().price) - Number(p.amount)) > 0.009) {
+          throw httpsError('failed-precondition', 'Pagamento não corresponde à cobrança atual do pedido');
+        }
+      }
+      if (p.purpose === 'wallet_recharge' && p.userId && !p.walletCredited) {
+        await adjustWalletTx(tx, p.userId, 'credit', Number(p.amount), 'Recarga via PIX', '⚡', { paymentId: id });
+      }
       tx.update(payRef, {
         status: 'approved',
         paidAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -511,7 +603,6 @@ exports.checkPayment = functions.region(REGION).https.onCall(async (data, contex
         });
       }
       if (p.purpose === 'wallet_recharge' && p.userId && !p.walletCredited) {
-        await adjustWalletTx(tx, p.userId, 'credit', Number(p.amount), 'Recarga via PIX', '⚡', { paymentId: id });
         tx.update(payRef, { walletCredited: true });
       }
     } else if (status && status !== p.status) {
@@ -535,9 +626,12 @@ exports.processCardPayment = functions.region(REGION).https.onCall(async (data, 
   const orderSnap = await db.collection('orders').doc(orderId).get();
   if (!orderSnap.exists) throw httpsError('not-found', 'Pedido não encontrado');
   const order = orderSnap.data();
+    if (order.type === 'marketplace') throw httpsError('failed-precondition', 'Pagamento/fluxo financeiro do marketplace ainda bloqueado para homologação');
   if (order.clientId !== auth.uid) throw httpsError('permission-denied', 'Pedido de outro usuário');
+  if (!['accepted','inProgress'].includes(order.status) || ['paid','pending'].includes(order.paymentStatus))
+    throw httpsError('failed-precondition', 'Pedido não disponível ou já possui cobrança');
   const amount = Number(order.price);
-  if (!(amount > 0)) throw httpsError('failed-precondition', 'Pedido sem preço definido');
+  if (!Number.isFinite(amount) || !(amount > 0)) throw httpsError('failed-precondition', 'Pedido sem preço definido');
 
   const platformFee = policy.round2(amount * policy.COMMISSION_RATE);
   const netAmount = policy.round2(amount - platformFee);
@@ -627,7 +721,7 @@ exports.tiaAdminDeleteUser = tiaRun.https.onCall((data, context) => tia.tiaAdmin
 exports.tiaAnalyzePhoto = functions.region(REGION).runWith({ timeoutSeconds: 120, memory: '512MB' })
   .https.onCall((data, context) => tia.tiaAnalyzePhoto(tiaDb(), data, context, tiaRuntime));
 
-const { registerPlatform } = require('./platform/registry');
+const { registerPlatform, withTransaction } = require('./platform/registry');
 registerPlatform(exports, {
   functions,
   region: REGION,
@@ -639,7 +733,7 @@ registerPlatform(exports, {
   notify,
   paymentsEnabled: () => PAYMENTS_ENABLED,
   gatewayConfigured: () => Boolean(getMpToken()),
-  whatsappConfigured: () => Boolean(process.env.WHATSAPP_TOKEN && process.env.WHATSAPP_PHONE_ID),
+  whatsappConfigured: () => realIntegrationsAllowed(process.env) && Boolean(process.env.WHATSAPP_TOKEN && process.env.WHATSAPP_PHONE_ID),
 });
 
 const { runReminders } = require('./agenda/reminders');
@@ -666,6 +760,7 @@ exports.walletOp = functions.region(REGION).https.onCall(async (data, context) =
       const orderSnap = await tx.get(orderRef);
       if (!orderSnap.exists) throw httpsError('not-found', 'Pedido não encontrado');
       const order = orderSnap.data();
+      if (order.type === 'marketplace') throw httpsError('failed-precondition', 'Cashback do marketplace não disponível');
       if (order.status !== 'completed') throw httpsError('failed-precondition', 'Pedido não concluído');
       if (order.clientId !== auth.uid && order.providerId !== auth.uid) {
         throw httpsError('permission-denied', 'Sem permissão');
@@ -731,9 +826,34 @@ exports.switchProfileType = functions.region(REGION).https.onCall(async (data, c
   return { ok: true, type: next };
 });
 
+// Documentos de identidade enviados por callable autenticada. Nunca gerar URL bearer.
+const { createProviderDocuments, DocumentError } = require('./providerDocuments');
+function providerDocs() {
+  return createProviderDocuments({db,bucket:admin.storage().bucket(),now:()=>admin.firestore.FieldValue.serverTimestamp()});
+}
+async function documentOperation(action) {
+  try { return await action(); }
+  catch(e) {
+    if(e instanceof DocumentError) throw httpsError(e.code,e.message);
+    throw httpsError('internal','Não foi possível concluir a operação documental.');
+  }
+}
+exports.submitProviderDocuments = functions.region(REGION).runWith({timeoutSeconds:120,memory:'512MB'})
+  .https.onCall(async(data,context)=>{
+    const auth=requireAuth(context);
+    await enforceRateLimit(auth.uid,'providerDocs',4,60*60*1000);
+    return documentOperation(()=>providerDocs().submit(auth.uid,data));
+  });
+exports.reviewProviderDocuments = functions.region(REGION).https.onCall(async(data,context)=>{
+  const auth=requireAuth(context);
+  const authorized=await isAdmin(auth);
+  return documentOperation(()=>providerDocs().review(auth.uid,authorized,data));
+});
+
 exports.sendPushNotification = functions.firestore
   .document('notifications/{notifId}')
   .onCreate(async (snap) => {
+    if (!realPushEnabled(process.env)) return null;
     const { userId, title, body } = snap.data();
     const userDoc = await db.collection('users').doc(userId).get();
     const fcmToken = userDoc.data()?.fcmToken;
@@ -804,3 +924,4 @@ exports.generatePixHttp = functions.https.onRequest(gone);
 exports.checkPaymentHttp = functions.https.onRequest(gone);
 exports.processCardPaymentHttp = functions.https.onRequest(gone);
 exports.aiAssistantHttp = functions.https.onRequest(gone);
+

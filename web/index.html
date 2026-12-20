@@ -1,11 +1,14 @@
 <!DOCTYPE html>
-<html>
+<html lang="pt-BR">
 <head>
   <base href="$FLUTTER_BASE_HREF">
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <!-- Substitua pelo OAuth 2.0 Web Client ID do Google Cloud / Firebase -->
   <meta name="google-signin-client_id" content="COLE_SEU_GOOGLE_WEB_CLIENT_ID.apps.googleusercontent.com">
+  <meta name="theme-color" content="#0D47A1">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Carajás 360">
   <title>Carajás 360</title>
   <link rel="icon" type="image/png" href="favicon.png"/>
   <link rel="apple-touch-icon" href="icons/Icon-192.png"/>
@@ -18,10 +21,10 @@
   </style>
 </head>
 <body>
-  <div id="loading">
-    <img src="favicon.png" width="88" height="88" alt="ServiçoConecta" style="border-radius:22px"/>
+  <div id="loading" role="status" aria-live="polite">
+    <img src="favicon.png" width="88" height="88" alt="Carajás 360" style="border-radius:22px"/>
     <h1>Carajás 360</h1>
-    <div class="spinner"></div>
+    <div class="spinner" aria-hidden="true"></div>
   </div>
   <script>
     // Evita TypeError do plugin flutter_tts quando speechSynthesis não existe

@@ -1,18 +1,25 @@
 import 'dart:async';
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/constants/app_assets.dart';
 import '../../core/constants/app_constants.dart';
+import '../../core/constants/runtime_config.dart';
+import '../../core/utils/firebase_bootstrap.dart';
+import '../../core/security/order_policy.dart';
 import '../../shared/models/models.dart';
 import '../../shared/services/firebase_service.dart';
 import '../../shared/widgets/widgets.dart';
 import '../wallet/wallet_screen.dart';
+import 'marketplace_orders_screen.dart';
 
 class MarketProduct {
   final String id, name, emoji, category, store;
   final double price, rating;
+  final int stock;
+  final String storeId;
   MarketProduct(
       {required this.id,
       required this.name,
@@ -20,7 +27,7 @@ class MarketProduct {
       required this.category,
       required this.price,
       required this.store,
-      required this.rating});
+      required this.rating, this.stock = 0, this.storeId = ''});
 }
 
 class MarketplaceScreen extends StatefulWidget {
@@ -33,16 +40,21 @@ class _MarketState extends State<MarketplaceScreen> {
   int _cat = 0;
   final Map<String, int> _cart = {};
   bool _paying = false;
+  String? _requestKey, _fingerprint, _pendingBuyer;
+  Map<String, dynamic>? _pendingCheckout;
+  bool _catalogError = false;
   StreamSubscription<List<ProductModel>>? _prodSub;
 
   @override
   void initState() {
     super.initState();
     // Produtos anunciados por lojas (Firestore) somam-se ao catálogo local.
+    if (!RuntimeConfig.firebaseReady) return;
     _prodSub = FS.productsStream().listen((list) {
       if (!mounted) return;
-      setState(() => _storeProducts = list
-          .where((p) => p.inStock)
+      setState(() {
+        _catalogError = false;
+        _storeProducts = list
           .map((p) => MarketProduct(
                 id: p.id,
                 name: p.name,
@@ -51,9 +63,11 @@ class _MarketState extends State<MarketplaceScreen> {
                 price: p.finalPrice,
                 store: p.storeName,
                 rating: p.rating,
+                stock: p.stock, storeId: p.storeId,
               ))
-          .toList());
-    }, onError: (_) {/* offline ou sem permissão: mantém o catálogo local */});
+          .toList();
+      });
+    }, onError: (_) { if (mounted) setState(() => _catalogError = true); });
   }
 
   @override
@@ -274,7 +288,7 @@ class _MarketState extends State<MarketplaceScreen> {
   /// local. Preenchido pelo stream em initState.
   List<MarketProduct> _storeProducts = const [];
 
-  List<MarketProduct> get _allProducts => [..._products, ..._storeProducts];
+  List<MarketProduct> get _allProducts => RuntimeConfig.showLabeledDemo ? _products : _storeProducts;
 
   List<MarketProduct> get _filtered {
     final cat = _cats[_cat]['id'];
@@ -316,7 +330,7 @@ class _MarketState extends State<MarketplaceScreen> {
                                         color: Colors.white,
                                         fontWeight: FontWeight.w900,
                                         fontSize: 22)),
-                                Text('Entrega rápida na sua porta',
+                                Text('Catálogo e reservas de produtos',
                                     style: TextStyle(
                                         color: Colors.white70, fontSize: 12))
                               ]),
@@ -438,6 +452,34 @@ class _MarketState extends State<MarketplaceScreen> {
                                                   : AppColors.textDark))
                                     ])));
                       }))))),
+          if (RuntimeConfig.firebaseReady)
+            SliverToBoxAdapter(child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: OutlinedButton.icon(
+                icon: const Icon(Icons.receipt_long_outlined),
+                label: const Text('Minhas reservas'),
+                onPressed: () => Navigator.push(context, MaterialPageRoute(
+                    builder: (_) => const MarketplaceOrdersScreen())),
+              ),
+            )),
+          if (RuntimeConfig.firebaseReady && FirebaseBootstrap.shouldUseEmulator &&
+              CloudFn.projectId == 'demo-carajas360' &&
+              const bool.fromEnvironment('MARKETPLACE_SIMULATION_ENABLED'))
+            SliverToBoxAdapter(child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: OutlinedButton.icon(
+                icon: const Icon(Icons.local_shipping_outlined),
+                label: const Text('Entregador — teste local'),
+                onPressed: () => showDialog<void>(context: context,
+                    builder: (_) => const MarketplaceFulfillmentDialog()),
+              ),
+            )),
+          if (_catalogError || _filtered.isEmpty)
+            SliverToBoxAdapter(child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Text(_catalogError ? 'Não foi possível atualizar o catálogo. Tente novamente.' : 'Nenhum produto disponível nesta categoria.',
+                textAlign: TextAlign.center),
+            )),
           SliverPadding(
               padding: const EdgeInsets.all(16),
               sliver: SliverGrid(
@@ -456,7 +498,7 @@ class _MarketState extends State<MarketplaceScreen> {
                                 children: [
                                   Text(p.emoji,
                                       style: const TextStyle(fontSize: 36)),
-                                  StreamBuilder<bool>(
+                                  if (p.storeId.isNotEmpty) StreamBuilder<bool>(
                                     stream: FS.isProductFavoriteStream(p.id),
                                     builder: (_, snap) {
                                       final isFav = snap.data ?? false;
@@ -488,6 +530,8 @@ class _MarketState extends State<MarketplaceScreen> {
                             Text(p.store,
                                 style: const TextStyle(
                                     fontSize: 10, color: AppColors.textLight)),
+                            Text(p.storeId.isEmpty ? 'Demonstração' : 'Estoque: ${p.stock}',
+                                style: const TextStyle(fontSize: 10, color: AppColors.textLight)),
                             const Spacer(),
                             Row(children: [
                               const Icon(Icons.star_rounded,
@@ -509,7 +553,7 @@ class _MarketState extends State<MarketplaceScreen> {
                                     width: double.infinity,
                                     height: 32,
                                     child: ElevatedButton(
-                                        onPressed: () =>
+                                        onPressed: p.storeId.isEmpty || p.stock < 1 || _paying || _pendingCheckout != null ? null : () =>
                                             setState(() => _cart[p.id] = 1),
                                         style: ElevatedButton.styleFrom(
                                             backgroundColor:
@@ -525,7 +569,7 @@ class _MarketState extends State<MarketplaceScreen> {
                                                 color: Colors.white))))
                                 : Row(children: [
                                     GestureDetector(
-                                        onTap: () => setState(() {
+                                        onTap: _paying || _pendingCheckout != null ? null : () => setState(() {
                                               if (qty > 1)
                                                 _cart[p.id] = qty - 1;
                                               else
@@ -549,7 +593,7 @@ class _MarketState extends State<MarketplaceScreen> {
                                                 fontWeight: FontWeight.w800,
                                                 fontSize: 15))),
                                     GestureDetector(
-                                        onTap: () => setState(
+                                        onTap: qty >= p.stock || p.storeId.isEmpty || _paying || _pendingCheckout != null ? null : () => setState(
                                             () => _cart[p.id] = qty + 1),
                                         child: Container(
                                             width: 30,
@@ -616,145 +660,106 @@ class _MarketState extends State<MarketplaceScreen> {
             : null,
       );
 
-  void _checkout() {
+  Future<void> _checkout() async {
+    if (_paying) return;
     if (_cart.isEmpty) {
-      showModalBottomSheet(
-          context: context,
-          builder: (_) => Padding(
-                padding: const EdgeInsets.all(32),
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  const SheetHandle(),
-                  const SizedBox(height: 20),
-                  SvgPicture.asset(AppAssets.mktCarrinhoVazio,
-                      width: 150, height: 150),
-                  const SizedBox(height: 16),
-                  const Text('Seu carrinho está vazio',
-                      style:
-                          TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-                  const SizedBox(height: 6),
-                  const Text('Adicione produtos para continuar',
-                      style:
-                          TextStyle(fontSize: 13, color: AppColors.textLight)),
-                  const SizedBox(height: 20),
-                ]),
-              ));
+      snack(context, 'Seu carrinho está vazio. Adicione produtos.');
       return;
     }
-    showModalBottomSheet(
-        context: context,
-        isScrollControlled: true,
-        builder: (_) => Padding(
-              padding: EdgeInsets.fromLTRB(
-                  20, 0, 20, MediaQuery.of(context).viewInsets.bottom + 32),
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                const SizedBox(height: 8),
-                const SheetHandle(),
-                const SizedBox(height: 16),
-                const Text('Confirmar pedido',
-                    style:
-                        TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 16),
-                Container(
-                    decoration: AppDecorations.card(r: 16),
-                    padding: const EdgeInsets.all(16),
-                    child: Column(children: [
-                      ..._cart.entries.map((e) {
-                        final p = _allProducts.firstWhere((p) => p.id == e.key,
-                            orElse: () => MarketProduct(
-                                id: e.key,
-                                name: 'Produto',
-                                emoji: '📦',
-                                category: '',
-                                price: 0,
-                                store: '',
-                                rating: 0));
-                        return Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Expanded(
-                                      child: Text(
-                                          '${p.emoji} ${p.name} x${e.value}',
-                                          style: const TextStyle(
-                                              fontSize: 13,
-                                              color: AppColors.textDark))),
-                                  Text(PaySvc.fmt(p.price * e.value),
-                                      style: const TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                          fontSize: 13))
-                                ]));
-                      }),
-                      const Divider(),
-                      Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const Text('Total',
-                                style: TextStyle(
-                                    fontWeight: FontWeight.w800, fontSize: 15)),
-                            Text(PaySvc.fmt(_totalPrice),
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w900,
-                                    fontSize: 15,
-                                    color: AppColors.secondary))
-                          ]),
-                    ])),
-                const SizedBox(height: 16),
-                const Text('Forma de pagamento',
-                    style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.textLight)),
-                const SizedBox(height: 10),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Text('⚡', style: TextStyle(fontSize: 22)),
-                  title: const Text('PIX',
-                      style: TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: const Text('Confirmação instantânea',
-                      style: TextStyle(fontSize: 11)),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () {
-                    Navigator.pop(context);
-                    Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) => PixScreen(
-                                amount: _totalPrice,
-                                desc: 'Pedido MercadoConecta',
-                                onPaid: _finalizeOrder)));
-                  },
-                ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.credit_card_rounded,
-                      color: AppColors.primary),
-                  title: const Text('Cartão de crédito',
-                      style: TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle:
-                      const Text('Em até 12x', style: TextStyle(fontSize: 11)),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () {
-                    Navigator.pop(context);
-                    Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) => CardPaymentScreen(
-                                amount: _totalPrice,
-                                desc: 'Pedido MercadoConecta',
-                                onPaid: _finalizeOrder)));
-                  },
-                ),
-              ]),
-            ));
+    if (AuthService.uid == null) {
+      snack(context, 'Entre na sua conta para reservar produtos.', bg: AppColors.error);
+      return;
+    }
+    if (_pendingCheckout != null) {
+      if (_pendingBuyer != AuthService.uid) {
+        snack(context, 'Entre na conta original para conferir a reserva.', bg: AppColors.error);
+        return;
+      }
+      setState(() => _paying = true);
+      try { await _sendReservation(); }
+      finally { if (mounted) setState(() => _paying = false); }
+      return;
+    }
+    final selected = Map<String, int>.from(_cart);
+    final byId = {for (final p in _storeProducts) p.id: p};
+    final candidates = selected.keys.map((id) => byId[id]).toList();
+    if (_catalogError || candidates.any((p) => p == null || p.storeId.isEmpty ||
+        p.stock < selected[p.id]! || !p.price.isFinite || p.price <= 0)) {
+      final clear = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+        title: const Text('Carrinho precisa ser atualizado'),
+        content: const Text('Há produtos indisponíveis ou sem estoque. Limpe o carrinho para escolher novamente.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Voltar')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Limpar carrinho')),
+        ],
+      ));
+      if (clear == true && mounted) setState(() { _cart.clear(); _requestKey = null; _fingerprint = null; });
+      return;
+    }
+    final products = candidates.cast<MarketProduct>();
+    if (products.map((p) => p.storeId).toSet().length != 1) {
+      snack(context, 'Finalize os produtos de uma loja por vez. Ajuste o carrinho.', bg: AppColors.error);
+      return;
+    }
+    final totalCents = products.fold<int>(0, (sum, p) => sum + (p.price * 100).round() * selected[p.id]!);
+    final entries = selected.entries.toList()..sort((a,b) => a.key.compareTo(b.key));
+    final fingerprint = '${AuthService.uid}:${entries.map((e) => '${e.key}:${e.value}').join(',')}:$totalCents';
+    if (_fingerprint != fingerprint || _requestKey == null) {
+      _fingerprint = fingerprint;
+      _requestKey = '${DateTime.now().microsecondsSinceEpoch}_${Random.secure().nextInt(1 << 30)}';
+    }
+    setState(() => _paying = true);
+    try {
+      final confirm = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+        title: const Text('Reservar pedido'),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          for (final p in products) Text('${selected[p.id]} × ${p.name} — ${PaySvc.fmt(p.price * selected[p.id]!)}'),
+          const Divider(),
+          Text('Total: ${PaySvc.fmt(totalCents / 100)}', style: const TextStyle(fontWeight: FontWeight.w800)),
+          const SizedBox(height: 10),
+          const Text('Reserva sem cobrança. A retirada/entrega e o pagamento ainda não estão disponíveis nesta homologação.'),
+        ])),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Voltar')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Confirmar reserva')),
+        ],
+      ));
+      if (confirm != true || !mounted) return;
+      _pendingBuyer = AuthService.uid;
+      _pendingCheckout = {
+        'items': selected, 'expectedTotalCents': totalCents, 'requestKey': _requestKey,
+      };
+      await _sendReservation();
+    } finally {
+      if (mounted) setState(() => _paying = false);
+    }
+  }
+  Future<void> _sendReservation() async {
+    try {
+      final response = await FS.createCartOrder(_pendingCheckout!);
+      if (!mounted) return;
+      if (response['orderId'] is! String) {
+        snack(context, 'Resposta incompleta. Toque para conferir a mesma reserva.', bg: AppColors.error);
+        return;
+      }
+      setState(() {
+        _cart.clear(); _requestKey = null; _fingerprint = null;
+        _pendingCheckout = null; _pendingBuyer = null;
+      });
+      snack(context, response['status'] == 'cancelled'
+          ? 'Reserva cancelada. Consulte seus pedidos.'
+          : 'Pedido reservado. Nenhuma cobrança realizada.', bg: AppColors.secondary);
+    } on CloudCallException catch (e) {
+      if (!mounted) return;
+      if (['failed-precondition','invalid-argument','permission-denied','already-exists'].contains(e.code)) {
+        setState(() { _pendingCheckout = null; _pendingBuyer = null; _requestKey = null; _fingerprint = null; });
+        snack(context, e.message, bg: AppColors.error);
+      } else {
+        snack(context, 'Confirmação incerta. Toque novamente para conferir a mesma reserva.', bg: AppColors.error);
+      }
+    } catch (_) {
+      if (mounted) snack(context, 'Confirmação incerta. Toque novamente para conferir a mesma reserva.', bg: AppColors.error);
+    }
   }
 
-  Future<void> _finalizeOrder() async {
-    setState(() => _paying = true);
-    await FS.createCartOrder(
-        {'items': _cart, 'total': _totalPrice, 'category': 'marketplace'});
-    _cart.clear();
-    if (mounted) setState(() => _paying = false);
-  }
 }
