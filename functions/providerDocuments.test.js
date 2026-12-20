@@ -1,13 +1,13 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {createProviderDocuments,MAX_BYTES,image}=require('./providerDocuments');
+const {createProviderDocuments,MAX_BYTES,image,hasDownloadToken}=require('./providerDocuments');
 const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR7sAAAAASUVORK5CYII=';
 const payload={documentBase64:png,selfieBase64:png,certificates:['Curso QA']};
 const decision={providerId:'seller',submissionId:'submission-1',decision:'approved'};
 function fixture(){
   const docs=new Map([['providers/seller',{userId:'seller',verified:false,active:false,registrationVerified:false}]]);
-  const objects=new Map(); let counter=0, broken='';
+  const objects=new Map(); let counter=0, broken='', retainToken=false;
   const clone=v=>structuredClone(v);
   const snap=(map,path)=>({exists:map.has(path),data:()=>clone(map.get(path))});
   const db={
@@ -28,13 +28,18 @@ function fixture(){
       assert.equal(opts.metadata.cacheControl,'private, no-store');
       assert.ok(!opts.metadata.metadata?.firebaseStorageDownloadTokens);
       if(objects.has(path))throw Error('existing file');
-      objects.set(path,{bytes:Buffer.from(bytes),meta:{...opts.metadata,size:bytes.length}});
+      objects.set(path,{bytes:Buffer.from(bytes),meta:{...opts.metadata,size:bytes.length,
+        metadata:{firebaseStorageDownloadTokens:'fixture-token'}}});
+    },
+    async setMetadata(patch){
+      assert.equal(patch.metadata.firebaseStorageDownloadTokens,null);
+      if(!retainToken)delete objects.get(path).meta.metadata.firebaseStorageDownloadTokens;
     },
     async delete(){objects.delete(path);},
     async getMetadata(){if(!objects.has(path))throw Error('missing');return [objects.get(path).meta];}
   })};
   const api=createProviderDocuments({db,bucket,now:()=>12345,idFactory:()=> 'submission-'+ ++counter});
-  return {docs,objects,api,breakUpload:()=>broken='/selfie.'};
+  return {docs,objects,api,breakUpload:()=>broken='/selfie.',retainToken:()=>retainToken=true};
 }
 const denied=(promise,code)=>assert.rejects(promise,e=>e.code===code);
 test('submissão cria dois objetos sem token e mantém perfil público sem referências',async()=>{
@@ -113,4 +118,20 @@ test('recusa exige motivo e permite novo envio sem alterar anterior até reanál
   assert.equal(f.objects.size,4);
   assert.equal(f.docs.get('providerDocuments/seller/submissions/submission-1').status,'rejected');
   assert.equal(f.docs.get('providerDocuments/seller/submissions/submission-2').status,'pending');
+});
+
+test('token gerado automaticamente é removido antes da referência privada',async()=>{
+ const f=fixture();await f.api.submit('seller',payload);
+ for(const item of f.objects.values())assert.equal(hasDownloadToken(item.meta),false);
+});
+test('token persistente bloqueia submissão e limpa objetos sem publicar referência',async()=>{
+ const f=fixture();f.retainToken();
+ await denied(f.api.submit('seller',payload),'failed-precondition');
+ assert.equal(f.objects.size,0);assert.equal(f.docs.has('providerDocuments/seller'),false);
+});
+test('metadados distingem lista vazia de token efetivo e falham fechado',()=>{
+ for(const m of [{},{downloadTokens:[]},{metadata:{firebaseStorageDownloadTokens:null}},{downloadTokens:''}])
+  assert.equal(hasDownloadToken(m),false);
+ for(const m of [{downloadTokens:['fixture']},{downloadTokens:'fixture'},{metadata:{firebaseStorageDownloadTokens:'fixture'}},{downloadTokens:{}}])
+  assert.equal(hasDownloadToken(m),true);
 });

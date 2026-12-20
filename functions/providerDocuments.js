@@ -30,6 +30,13 @@ function labels(input) {
     fail('invalid-argument','Lista de certificados inválida.');
   return input.map(x=>x.trim());
 }
+function hasDownloadToken(meta) {
+  return [meta?.downloadTokens,meta?.metadata?.firebaseStorageDownloadTokens].some(v=>{
+    if(v==null||v==='')return false;
+    if(Array.isArray(v))return v.some(x=>x!=null&&x!=='');
+    return true;
+  });
+}
 function pending(snap){ return snap.exists && snap.data().status!=='rejected'; }
 function createProviderDocuments({db,bucket,now,idFactory=randomUUID}) {
   async function submit(uid,data) {
@@ -50,6 +57,12 @@ function createProviderDocuments({db,bucket,now,idFactory=randomUUID}) {
           preconditionOpts:{ifGenerationMatch:0},
           metadata:{contentType:img.type,cacheControl:'private, no-store'}});
         uploaded.push(file);
+        // Firebase pode gerar token automaticamente. Remova explicitamente
+        // metadata de download e comprove privacidade antes de gravar referência.
+        await file.setMetadata({metadata:{firebaseStorageDownloadTokens:null}});
+        const [meta]=await file.getMetadata();
+        if(hasDownloadToken(meta))
+          fail('failed-precondition','Arquivo não pôde ser armazenado sem token público.');
         files[kind]={path,contentType:img.type,size:img.bytes.length};
       }
     } catch(e) {
@@ -89,7 +102,7 @@ function createProviderDocuments({db,bucket,now,idFactory=randomUUID}) {
         try { [meta]=await bucket.file(f.path).getMetadata(); }
         catch(_) { fail('failed-precondition','Arquivo não disponível para análise.'); }
         if(Number(meta.size)!==f.size||Number(meta.size)>MAX_BYTES||
-           meta.contentType!==f.contentType||meta.metadata?.firebaseStorageDownloadTokens)
+           meta.contentType!==f.contentType||hasDownloadToken(meta))
           fail('failed-precondition','Arquivo inválido ou não privado.');
       }
     }
@@ -107,4 +120,4 @@ function createProviderDocuments({db,bucket,now,idFactory=randomUUID}) {
   }
   return {submit,review};
 }
-module.exports={createProviderDocuments,DocumentError,MAX_BYTES,image};
+module.exports={createProviderDocuments,DocumentError,MAX_BYTES,image,hasDownloadToken};

@@ -84,7 +84,12 @@ async function workflow(){
    const meta=ok(await request(storageUrl(f),{storage:true,token:a.token}),'Metadata');
    assert.equal(meta.contentType,'image/png');
    assert.equal(meta.cacheControl,'private, no-store');
-   assert.ok(!meta.downloadTokens && !meta.metadata?.firebaseStorageDownloadTokens,'Token público indevido');
+   const {hasDownloadToken}=require('./providerDocuments');
+   // Não exibe nenhum token: só o tipo e quantidade para distinguir formato vazio.
+   assert.equal(hasDownloadToken(meta),false,
+    'Token público indevido; formato='+typeof meta.downloadTokens+
+    '; lista='+ (Array.isArray(meta.downloadTokens)?meta.downloadTokens.length:'n/a')+
+    '; metadata='+Boolean(meta.metadata?.firebaseStorageDownloadTokens));
   }
  }
  pass('prestador e admin leem bytes idênticos e metadados privados sem token');
