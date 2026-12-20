@@ -840,7 +840,7 @@ exports.switchProfileType = functions.region(REGION).https.onCall(async (data, c
 // Documentos de identidade enviados por callable autenticada. Nunca gerar URL bearer.
 const { createProviderDocuments, DocumentError } = require('./providerDocuments');
 function providerDocs() {
-  return createProviderDocuments({db,bucket:admin.storage().bucket(),now:()=>FieldValue.serverTimestamp()});
+  return createProviderDocuments({db,now:()=>FieldValue.serverTimestamp()});
 }
 async function documentOperation(action) {
   try { return await action(); }
@@ -859,6 +859,12 @@ exports.submitProviderDocuments = functions.region(REGION).runWith({timeoutSecon
     const auth=requireAuth(context);
     await enforceRateLimit(auth.uid,'providerDocs',4,60*60*1000);
     return documentOperation(()=>providerDocs().submit(auth.uid,data));
+  });
+exports.readProviderDocument = functions.region(REGION).runWith({memory:'512MB'})
+  .https.onCall(async(data,context)=>{
+    const auth=requireAuth(context);
+    const authorized=await isAdmin(auth);
+    return documentOperation(()=>providerDocs().read(auth.uid,authorized,data));
   });
 exports.reviewProviderDocuments = functions.region(REGION).https.onCall(async(data,context)=>{
   const auth=requireAuth(context);

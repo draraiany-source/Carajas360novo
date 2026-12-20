@@ -68,41 +68,31 @@ async function workflow(){
  for(const field of ['files','documentUrl','selfieUrl','documents','certificates','submissionId'])assert.ok(!(field in profile),'Campo privado exposto: '+field);
  pass('perfil público não contém referências privadas');
  const privateDoc='providerDocuments/'+provider.uid;
+ const base=privateDoc+'/submissions/'+first.submissionId;
+ const readInput={providerId:provider.uid,submissionId:first.submissionId};
  for(const a of [null,outsider]){
   denied(await request(DB+privateDoc,{token:a?.token}),'Firestore privado');
-  for(const f of [path,selfie]){
-   denied(await request(storageUrl(f,true),{storage:true,token:a?.token}),'Storage privado');
-   denied(await request(storageUrl(f),{storage:true,token:a?.token}),'Metadados privados');
+  await call('readProviderDocument',a,{...readInput,kind:'document'},a?'PERMISSION_DENIED':'UNAUTHENTICATED');
+ }
+ for(const a of [null,outsider,provider,admin]){
+  for(const kind of ['document','selfie']){
+   denied(await request(DB+base+'/privateDocumentChunks/'+kind+'_0',{token:a?.token}),'Fragmento privado direto');
   }
  }
- pass('anônimo e terceiro não acessam registro, arquivos nem metadados');
+ pass('anônimo, terceiro, titular e admin não leem fragmento sem callable');
  for(const a of [provider,admin]){
   const privateRecord=await doc(privateDoc,a);assert.equal(privateRecord.submissionId.stringValue,first.submissionId);
-  for(const f of [path,selfie]){
-   const response=await request(storageUrl(f,true),{storage:true,token:a.token});
-   assert.equal(response.status,200);assert.deepEqual(response.bytes,Buffer.from(png,'base64'));
-   const meta=ok(await request(storageUrl(f),{storage:true,token:a.token}),'Metadata');
-   assert.equal(meta.contentType,'image/png');
-   assert.equal(meta.cacheControl,'private, no-store');
-   const {hasDownloadToken}=require('./providerDocuments');
-   // Teste adversarial: se a API Firebase emitir um token, tente usá-lo
-   // anonimamente. Não imprima token nem URL, somente o status da resposta.
-   const candidates=[meta.downloadTokens,meta.metadata?.firebaseStorageDownloadTokens]
-     .flatMap(v=>Array.isArray(v)?v:typeof v==='string'?v.split(','):[])
-     .map(v=>String(v).trim()).filter(Boolean);
-   for(const token of new Set(candidates)){
-    const bypass=await request(storageUrl(f,true)+'&token='+encodeURIComponent(token),{storage:true});
-    assert.ok([401,403].includes(bypass.status),
-      'Falha de privacidade: token permite acesso anônimo (HTTP '+bypass.status+')');
-   }
-   // Metadado com token ainda bloqueia homologação, mesmo se o emulador o negar.
-   assert.equal(hasDownloadToken(meta),false,
-    'Token público indevido; formato='+typeof meta.downloadTokens+
-    '; lista='+ (Array.isArray(meta.downloadTokens)?meta.downloadTokens.length:'n/a')+
-    '; metadata='+Boolean(meta.metadata?.firebaseStorageDownloadTokens));
+  for(const kind of ['document','selfie']){
+   const result=await call('readProviderDocument',a,{...readInput,kind});
+   assert.deepEqual(Buffer.from(result.base64,'base64'),Buffer.from(png,'base64'));
   }
  }
- pass('prestador e admin leem bytes idênticos e metadados privados sem token');
+ // The old Storage paths are reference identifiers only; no new blobs.
+ for(const f of [path,selfie]){
+   const r=await request(storageUrl(f,true),{storage:true,token:provider.token});
+   assert.equal(r.status,404,'Objeto Storage inesperado');
+ }
+ pass('titular e admin leem bytes idênticos pela callable; nenhum objeto Storage');
  const review={providerId:provider.uid,submissionId:first.submissionId,decision:'approved'};
  await call('reviewProviderDocuments',outsider,review,'PERMISSION_DENIED');
  await call('reviewProviderDocuments',provider,review,'PERMISSION_DENIED');
