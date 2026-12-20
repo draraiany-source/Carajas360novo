@@ -10,13 +10,18 @@ import 'package:servico_conecta/core/constants/runtime_config.dart';
 import 'package:servico_conecta/core/utils/firebase_bootstrap.dart';
 import 'package:servico_conecta/features/auth/auth_screen.dart';
 
+final _flutterDiagnostics = <String>[];
+
+String _details(Object error) =>
+    '$error\nPrimeiros erros originais:\n${_flutterDiagnostics.join('\n---\n')}';
+
 Future<void> waitFor(WidgetTester tester, Finder finder) async {
   final until = DateTime.now().add(const Duration(seconds: 30));
   while (DateTime.now().isBefore(until)) {
     await tester.pump(const Duration(milliseconds: 200));
     final error = tester.takeException();
     if (error != null) {
-      fail('Erro Flutter ao aguardar $finder: $error');
+      fail('Erro Flutter ao aguardar $finder: ${_details(error)}');
     }
     if (finder.evaluate().isNotEmpty) return;
   }
@@ -37,6 +42,23 @@ void main() {
       FlutterError.onError = flutterHandler;
       PlatformDispatcher.instance.onError = platformHandler;
     }
+    // Preserve the integration binding's error handler. Record the original
+    // exception before the framework coalesces multiple errors into a count.
+    _flutterDiagnostics.clear();
+    FlutterError.onError = (details) {
+      if (_flutterDiagnostics.length < 4) {
+        final stack = details.stack?.toString().split('\n').take(8).join('\n');
+        final message = details.exceptionAsString();
+        _flutterDiagnostics.add(
+          '${message.length > 900 ? message.substring(0, 900) : message}\n$stack',
+        );
+      }
+      flutterHandler?.call(details);
+    };
+    addTearDown(() {
+      FlutterError.onError = flutterHandler;
+      PlatformDispatcher.instance.onError = platformHandler;
+    });
     expect(RuntimeConfig.firebaseReady, isTrue, reason: 'Não aceitar modo de demonstração como sucesso.');
     final auth = FirebaseAuth.instance;
     expect(auth.app.options.projectId, 'demo-carajas360');
@@ -109,7 +131,7 @@ void main() {
     while (auth.currentUser == null && DateTime.now().isBefore(authUntil)) {
       await tester.pump(const Duration(milliseconds: 200));
       final error = tester.takeException();
-      if (error != null) fail('Erro Flutter após login: $error');
+      if (error != null) fail('Erro Flutter após login: ${_details(error)}');
       for (final message in [
         'E-mail ou senha incorretos.',
         'Não foi possível entrar. Tente novamente.',
