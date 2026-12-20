@@ -26,13 +26,13 @@ function fixture(){
       if(path.includes(broken)&&broken)throw Error('simulated upload failure');
       assert.equal(opts.preconditionOpts.ifGenerationMatch,0);
       assert.equal(opts.metadata.cacheControl,'private, no-store');
-      assert.ok(!opts.metadata.metadata?.firebaseStorageDownloadTokens);
+      assert.equal(opts.metadata.metadata?.firebaseStorageDownloadTokens,'');
       if(objects.has(path))throw Error('existing file');
       objects.set(path,{bytes:Buffer.from(bytes),meta:{...opts.metadata,size:bytes.length,
         metadata:{firebaseStorageDownloadTokens:'fixture-token'}}});
     },
     async setMetadata(patch){
-      assert.equal(patch.metadata.firebaseStorageDownloadTokens,null);
+      assert.equal(patch.metadata.firebaseStorageDownloadTokens,'');
       if(!retainToken)delete objects.get(path).meta.metadata.firebaseStorageDownloadTokens;
     },
     async delete(){objects.delete(path);},

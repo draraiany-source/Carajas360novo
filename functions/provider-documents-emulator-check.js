@@ -85,7 +85,17 @@ async function workflow(){
    assert.equal(meta.contentType,'image/png');
    assert.equal(meta.cacheControl,'private, no-store');
    const {hasDownloadToken}=require('./providerDocuments');
-   // Não exibe nenhum token: só o tipo e quantidade para distinguir formato vazio.
+   // Teste adversarial: se a API Firebase emitir um token, tente usá-lo
+   // anonimamente. Não imprima token nem URL, somente o status da resposta.
+   const candidates=[meta.downloadTokens,meta.metadata?.firebaseStorageDownloadTokens]
+     .flatMap(v=>Array.isArray(v)?v:typeof v==='string'?v.split(','):[])
+     .map(v=>String(v).trim()).filter(Boolean);
+   for(const token of new Set(candidates)){
+    const bypass=await request(storageUrl(f,true)+'&token='+encodeURIComponent(token),{storage:true});
+    assert.ok([401,403].includes(bypass.status),
+      'Falha de privacidade: token permite acesso anônimo (HTTP '+bypass.status+')');
+   }
+   // Metadado com token ainda bloqueia homologação, mesmo se o emulador o negar.
    assert.equal(hasDownloadToken(meta),false,
     'Token público indevido; formato='+typeof meta.downloadTokens+
     '; lista='+ (Array.isArray(meta.downloadTokens)?meta.downloadTokens.length:'n/a')+

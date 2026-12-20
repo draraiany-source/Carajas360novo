@@ -55,11 +55,12 @@ function createProviderDocuments({db,bucket,now,idFactory=randomUUID}) {
         const path=prefix+kind+'.'+img.ext, file=bucket.file(path);
         await file.save(img.bytes,{resumable:false,validation:'crc32c',
           preconditionOpts:{ifGenerationMatch:0},
-          metadata:{contentType:img.type,cacheControl:'private, no-store'}});
+          metadata:{contentType:img.type,cacheControl:'private, no-store',
+            metadata:{firebaseStorageDownloadTokens:''}}});
         uploaded.push(file);
         // Firebase pode gerar token automaticamente. Remova explicitamente
         // metadata de download e comprove privacidade antes de gravar referência.
-        await file.setMetadata({metadata:{firebaseStorageDownloadTokens:null}});
+        await file.setMetadata({metadata:{firebaseStorageDownloadTokens:''}});
         const [meta]=await file.getMetadata();
         if(hasDownloadToken(meta))
           fail('failed-precondition','Arquivo não pôde ser armazenado sem token público.');
