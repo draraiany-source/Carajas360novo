@@ -846,6 +846,11 @@ async function documentOperation(action) {
   try { return await action(); }
   catch(e) {
     if(e instanceof DocumentError) throw httpsError(e.code,e.message);
+    if(process.env.FUNCTIONS_EMULATOR==='true' &&
+      process.env.GCLOUD_PROJECT==='demo-carajas360' &&
+      process.env.APP_ENV==='local') {
+      console.error('DOCS_QA_ERROR',e?.name,e?.code,String(e?.message||'').slice(0,500));
+    }
     throw httpsError('internal','Não foi possível concluir a operação documental.');
   }
 }
