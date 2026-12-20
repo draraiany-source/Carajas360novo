@@ -4,7 +4,7 @@ import shutil
 import tempfile
 import unittest
 
-from prepare_ios_qa import prepare, QA, OFFICIAL, PERMISSIONS, NATIVE_FILES
+from prepare_ios_qa import prepare, QA, OFFICIAL, PERMISSIONS, NATIVE_FILES, DEMO_IOS_KEY
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -46,6 +46,15 @@ class PrepareIOSQA(unittest.TestCase):
         self.assertEqual(info['CFBundleDisplayName'], 'Carajás 360 QA')
         self.assertTrue(all(info[k] == plistlib.loads(self.old)[k] for k in PERMISSIONS))
         self.assertNotIn('CFBundleURLTypes', info)
+        self.assertFalse(info['FirebaseMessagingAutoInitEnabled'])
+        self.assertFalse(info['FirebaseCrashlyticsCollectionEnabled'])
+        self.assertTrue(info['FIREBASE_ANALYTICS_COLLECTION_DEACTIVATED'])
+        dart = (self.app / 'lib/firebase_options.dart').read_text()
+        self.assertRegex(DEMO_IOS_KEY, r'^A[0-9]{38}$')
+        self.assertIn("apiKey: '"+DEMO_IOS_KEY+"'", dart)
+        self.assertIn("projectId: 'demo-carajas360'", dart)
+        self.assertNotIn(DEMO_IOS_KEY, (ROOT / 'lib/firebase_options.dart').read_text())
+
         self.assertFalse(info['NSAppTransportSecurity'].get('NSAllowsArbitraryLoads', False))
         self.assertEqual((self.app / 'ios-original-qa/Runner/Info.plist').read_bytes(), self.old)
         self.assertEqual((self.app / 'ios/Runner.xcodeproj/project.pbxproj').read_text(),
@@ -65,6 +74,13 @@ class PrepareIOSQA(unittest.TestCase):
         d['PROJECT_ID'] = 'not-demo'
         p.write_bytes(plistlib.dumps(d))
         with self.assertRaisesRegex(ValueError, 'não é demo'):
+            prepare(self.app, self.template)
+        self.assertFalse((self.app / 'ios-original-qa').exists())
+
+    def test_refuses_unexpected_ios_key(self):
+        p = self.app / 'lib/firebase_options.dart'
+        p.write_text(p.read_text().replace('COLE_SUA_IOS_API_KEY','unexpected'))
+        with self.assertRaisesRegex(ValueError, 'Chave iOS demo inesperada'):
             prepare(self.app, self.template)
         self.assertFalse((self.app / 'ios-original-qa').exists())
 

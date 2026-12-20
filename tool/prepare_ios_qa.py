@@ -8,6 +8,9 @@ import shutil
 
 OFFICIAL = "br.com.servicoconecta"
 QA = OFFICIAL + ".qa"
+# Chave FICTÍCIA, apenas formato exigido por Firebase Installations no iOS.
+# Não é uma credencial Google: não pertence a nenhum projeto real.
+DEMO_IOS_KEY = "A" + "0" * 38
 # Inventário confirmado no checkout integral do CI 50550163054.
 NATIVE_FILES = {
     "Podfile", "Runner/AppDelegate.swift", "Runner/GeneratedPluginRegistrant.h",
@@ -44,6 +47,12 @@ def prepare(app: pathlib.Path, template: pathlib.Path):
         raise ValueError("Opções Dart não são demo")
     if dart.count("iosBundleId: '" + OFFICIAL + "'") != 1:
         raise ValueError("Identidade Dart inesperada")
+    if dart.count("apiKey: 'COLE_SUA_IOS_API_KEY'") != 1:
+        raise ValueError("Chave iOS demo inesperada")
+    # A opção fictícia só será escrita na cópia e o build exige emulador.
+    dart_qa = dart.replace("apiKey: 'COLE_SUA_IOS_API_KEY'",
+                           "apiKey: '" + DEMO_IOS_KEY + "'")
+
     platform = template / "ios"
     project = platform / "Runner.xcodeproj/project.pbxproj"
     info = platform / "Runner/Info.plist"
@@ -62,7 +71,10 @@ def prepare(app: pathlib.Path, template: pathlib.Path):
     plist.update(CFBundleDisplayName="Carajás 360 QA",
                  CFBundleName="Carajás 360 QA",
                  CFBundleIdentifier="$(PRODUCT_BUNDLE_IDENTIFIER)",
-                 FirebaseAppDelegateProxyEnabled=False)
+                 FirebaseAppDelegateProxyEnabled=False,
+                 FirebaseMessagingAutoInitEnabled=False,
+                 FirebaseCrashlyticsCollectionEnabled=False)
+    plist["FIREBASE_ANALYTICS_COLLECTION_DEACTIVATED"] = True
     plist["NSAppTransportSecurity"] = {"NSAllowsLocalNetworking": True}
     # Substitui somente a plataforma descartável, após todas as validações.
     saved = app / "ios-original-qa"
@@ -84,7 +96,7 @@ def prepare(app: pathlib.Path, template: pathlib.Path):
     shutil.copyfile(old_assets / "Contents.json", assets / "Contents.json")
     launch = "Runner/Base.lproj/LaunchScreen.storyboard"
     shutil.copyfile(saved / launch, src / launch)
-    options.write_text(dart.replace("iosBundleId: '" + OFFICIAL + "'", "iosBundleId: '" + QA + "'"))
+    options.write_text(dart_qa.replace("iosBundleId: '" + OFFICIAL + "'", "iosBundleId: '" + QA + "'"))
     print("PASS: scaffold iOS QA separado; quatro permissões preservadas; configuração Dart demo; originais mantidos.")
     print("Firebase iOS usa opções Dart explícitas; Google Sign-In, push e assinatura não homologados.")
 
