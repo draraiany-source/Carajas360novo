@@ -38,6 +38,7 @@ class MarketplaceScreen extends StatefulWidget {
 
 class _MarketState extends State<MarketplaceScreen> {
   int _cat = 0;
+  String _search = '';
   final Map<String, int> _cart = {};
   bool _paying = false;
   String? _requestKey, _fingerprint, _pendingBuyer;
@@ -292,9 +293,14 @@ class _MarketState extends State<MarketplaceScreen> {
 
   List<MarketProduct> get _filtered {
     final cat = _cats[_cat]['id'];
-    return cat == 'all'
-        ? _allProducts
-        : _allProducts.where((p) => p.category == cat).toList();
+    final query = _search.trim().toLowerCase();
+    return _allProducts.where((p) {
+      final categoryMatches = cat == 'all' || p.category == cat;
+      final searchMatches = query.isEmpty ||
+          p.name.toLowerCase().contains(query) ||
+          p.store.toLowerCase().contains(query);
+      return categoryMatches && searchMatches;
+    }).toList();
   }
 
   int get _totalItems => _cart.values.fold(0, (s, q) => s + q);
@@ -320,94 +326,51 @@ class _MarketState extends State<MarketplaceScreen> {
                   gradient: AppGradients.secondary,
                   child: Column(children: [
                     Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text('🛒 MercadoConecta',
-                                    style: TextStyle(
-                                        color: Colors.white,
-                                        fontWeight: FontWeight.w900,
-                                        fontSize: 22)),
-                                Text('Catálogo e reservas de produtos',
-                                    style: TextStyle(
-                                        color: Colors.white70, fontSize: 12))
-                              ]),
-                          Row(children: [
-                            if (_totalItems > 0)
-                              Stack(children: [
-                                GestureDetector(
-                                    onTap: () => Navigator.pushNamed(
-                                        context, Routes.stores),
-                                    child: Container(
-                                        width: 42,
-                                        height: 42,
-                                        margin: const EdgeInsets.only(right: 8),
-                                        decoration: BoxDecoration(
-                                            color:
-                                                Colors.white.withOpacity(0.25),
-                                            borderRadius:
-                                                BorderRadius.circular(12)),
-                                        child: const Icon(
-                                            Icons.storefront_rounded,
-                                            color: Colors.white))),
-                                GestureDetector(
-                                    onTap: _checkout,
-                                    child: Container(
-                                        width: 42,
-                                        height: 42,
-                                        decoration: BoxDecoration(
-                                            color: Colors.white,
-                                            borderRadius:
-                                                BorderRadius.circular(12)),
-                                        child: const Icon(
-                                            Icons.shopping_cart_rounded,
-                                            color: AppColors.secondary))),
-                                Positioned(
-                                    top: 0,
-                                    right: 0,
-                                    child: Container(
-                                        width: 18,
-                                        height: 18,
-                                        decoration: const BoxDecoration(
-                                            color: AppColors.error,
-                                            shape: BoxShape.circle),
-                                        alignment: Alignment.center,
-                                        child: Text('$_totalItems',
-                                            style: const TextStyle(
-                                                color: Colors.white,
-                                                fontSize: 10,
-                                                fontWeight: FontWeight.w800)))),
-                              ]),
-                            if (_totalItems > 0) const SizedBox(width: 8),
-                            GestureDetector(
-                                onTap: () => Navigator.pop(context),
-                                child: Container(
-                                    width: 38,
-                                    height: 38,
-                                    decoration: BoxDecoration(
-                                        color: Colors.white.withOpacity(0.2),
-                                        borderRadius:
-                                            BorderRadius.circular(11)),
-                                    child: const Icon(
-                                        Icons.arrow_back_ios_new_rounded,
-                                        color: Colors.white,
-                                        size: 18))),
-                          ]),
-                        ]),
-                    const SizedBox(height: 14),
-                    const AppSearchBar(hint: 'Buscar produtos, lojas...'),
+                      children: [
+                        const Expanded(child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('🛒 MercadoConecta',
+                              style: TextStyle(color: Colors.white,
+                                fontWeight: FontWeight.w900, fontSize: 22)),
+                            Text('Catálogo e reservas de produtos',
+                              style: TextStyle(color: Colors.white70, fontSize: 12)),
+                          ],
+                        )),
+                        IconButton(
+                          tooltip: 'Voltar',
+                          onPressed: () => Navigator.maybePop(context),
+                          icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white),
+                        ),
+                      ],
+                    ),
                     const SizedBox(height: 10),
-                    Row(children: [
-                      const Icon(Icons.delivery_dining_rounded,
-                          color: Colors.white70, size: 16),
-                      const SizedBox(width: 6),
-                      Text('Entrega: 30-60 min  •  Grátis acima de R\$ 50',
-                          style: TextStyle(
-                              color: Colors.white.withOpacity(0.8),
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600))
+                    Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 4, children: [
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(foregroundColor: Colors.white,
+                          side: const BorderSide(color: Colors.white54)),
+                        onPressed: () => Navigator.pushNamed(context, Routes.stores),
+                        icon: const Icon(Icons.storefront_rounded),
+                        label: const Text('Lojas'),
+                      ),
+                      ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(backgroundColor: Colors.white,
+                          foregroundColor: AppColors.secondary),
+                        onPressed: _paying ? null : _checkout,
+                        icon: const Icon(Icons.shopping_cart_rounded),
+                        label: Text('Carrinho ($_totalItems)'),
+                      ),
+                    ]),
+                    const SizedBox(height: 14),
+                    AppSearchBar(hint: 'Buscar produtos, lojas...',
+                      onChanged: (value) => setState(() => _search = value)),
+                    const SizedBox(height: 10),
+                    const Row(children: [
+                      Icon(Icons.info_outline, color: Colors.white70, size: 16),
+                      SizedBox(width: 6),
+                      Expanded(child: Text('Reserva sem cobrança. Entrega e pagamento reais indisponíveis.',
+                        style: TextStyle(color: Colors.white70, fontSize: 11,
+                          fontWeight: FontWeight.w600))),
                     ]),
                   ]))),
           SliverToBoxAdapter(
@@ -609,11 +572,11 @@ class _MarketState extends State<MarketplaceScreen> {
                                   ]),
                           ]));
                 }, childCount: _filtered.length),
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 2,
+                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: 270,
                     mainAxisSpacing: 12,
                     crossAxisSpacing: 12,
-                    childAspectRatio: 0.65),
+                    mainAxisExtent: 260),
               )),
         ]),
         bottomNavigationBar: _totalItems > 0
@@ -645,11 +608,12 @@ class _MarketState extends State<MarketplaceScreen> {
                                       color: Colors.white,
                                       fontWeight: FontWeight.w800,
                                       fontSize: 13))),
-                          const Text('Finalizar pedido',
+                          const Flexible(child: Text('Finalizar pedido',
+                              textAlign: TextAlign.center,
                               style: TextStyle(
                                   color: Colors.white,
                                   fontWeight: FontWeight.w800,
-                                  fontSize: 15)),
+                                  fontSize: 15))),
                           Text(PaySvc.fmt(_totalPrice),
                               style: const TextStyle(
                                   color: Colors.white,
