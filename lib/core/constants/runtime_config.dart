@@ -22,6 +22,21 @@ abstract final class RuntimeConfig {
   static bool get showLabeledDemo =>
       devBypassLogin && !kReleaseMode && !firebaseReady;
 
+  /// ID do projeto Firebase exclusivo de homologação (diferente de carajas360-a17c5).
+  static const firebaseHomologProject = String.fromEnvironment(
+    'FIREBASE_HOMOLOG_PROJECT',
+    defaultValue: '',
+  );
+
+  /// App Check (ativado por ambiente após cadastro do site key / Play Integrity / App Attest).
+  static const appCheckEnabled =
+      bool.fromEnvironment('APP_CHECK_ENABLED', defaultValue: false);
+
+  static const appCheckWebSiteKey = String.fromEnvironment(
+    'APP_CHECK_WEB_SITE_KEY',
+    defaultValue: '',
+  );
+
   static const googleMapsApiKey = String.fromEnvironment(
     'GOOGLE_MAPS_API_KEY',
     defaultValue: 'COLE_SUA_GOOGLE_MAPS_API_KEY_AQUI',
@@ -37,4 +52,7 @@ abstract final class RuntimeConfig {
 
   static bool get hasPlaceholderMercadoPago =>
       mercadoPagoPublicKey.contains('COLE_SUA');
+
+  static bool get hasAppCheckWebConfig =>
+      appCheckEnabled && appCheckWebSiteKey.trim().isNotEmpty;
 }

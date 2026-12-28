@@ -745,6 +745,13 @@ registerPlatform(exports, {
   paymentsEnabled: () => PAYMENTS_ENABLED,
   gatewayConfigured: () => Boolean(getMpToken()),
   whatsappConfigured: () => realIntegrationsAllowed(process.env) && Boolean(process.env.WHATSAPP_TOKEN && process.env.WHATSAPP_PHONE_ID),
+  deleteAuthUser: async (uid) => {
+    try {
+      await admin.auth().deleteUser(uid);
+    } catch (e) {
+      if (e?.code !== 'auth/user-not-found') throw e;
+    }
+  },
 });
 
 const { runReminders } = require('./agenda/reminders');

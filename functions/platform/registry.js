@@ -43,6 +43,7 @@ function registerPlatform(exportsObj, deps) {
         paymentsEnabled: deps.paymentsEnabled(),
         gatewayConfigured: deps.gatewayConfigured(),
         whatsappConfigured: deps.whatsappConfigured ? deps.whatsappConfigured() : false,
+        deleteAuthUser: deps.deleteAuthUser || null,
         paymentProvider: process.env.PAYMENT_PROVIDER || 'mercadopago',
         actor: 'user',
         plans: null,

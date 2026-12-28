@@ -152,6 +152,34 @@ async function run() {
   await expect('pedido concluído fictício via seed admin',write(order,{status:'completed'},'owner',true));
   await expect('cliente não avalia prestador errado',write(review,{orderId:'o-'+suffix,clientId:client.id,providerId:other.id,stars:5},client.token),false);
   await expect('cliente avalia prestador correto',write(review,{orderId:'o-'+suffix,clientId:client.id,providerId:provider.id,stars:5},client.token));
+  // Rodada de finalização comercial: empresa sem perda de dados, notificações, suporte, config e idempotência.
+  await expect('empresa edita dados comerciais sem perder campos',write(co,{name:'Empresa QA Revisada',city:'Canaã dos Carajás'},company.token,true));
+  await expect('empresa não pode autoativar ou verificar status',write(co,{verified:true,active:true},company.token,true),false);
+  await expect('admin atualiza status da empresa sem perder nome/CNPJ',write(co,{verified:true,active:false},admin.token,true));
+  const coCheck=await request(base+co,'GET',company.token);
+  assert.equal(coCheck.status,200,'leitura pós-update empresa');
+  const coJson=await coCheck.json();
+  assert.equal(coJson.fields?.name?.stringValue,'Empresa QA Revisada','nome preservado após update de status');
+  assert.equal(coJson.fields?.ownerId?.stringValue,company.id,'ownerId preservado após update de status');
+  passed++; console.log('PASS integridade dos dados da empresa preservada após edição de status');
+  const notif='notifications/n-'+suffix;
+  await expect('cliente não forja notificação diretamente',write(notif,{userId:client.id,title:'Falsa',body:'x',read:false},client.token),false);
+  await expect('notificação criada pelo backend (emulador)',write(notif,{userId:client.id,title:'Nova proposta',body:'Você recebeu orçamento',read:false},'owner'));
+  await expect('titular lê própria notificação',request(base+notif,'GET',client.token));
+  await expect('terceiro não lê notificação alheia',request(base+notif,'GET',other.token),false);
+  await expect('titular marca notificação como lida',write(notif,{read:true},client.token,true));
+  await expect('titular não adultera conteúdo da notificação',write(notif,{title:'Adulterado'},client.token,true),false);
+  const ticket='support/tk-'+suffix;
+  await expect('cliente abre chamado de suporte',write(ticket,{userId:client.id,subject:'Ajuda QA',message:'Teste suporte',status:'open'},client.token));
+  await expect('cliente lê próprio chamado',request(base+ticket,'GET',client.token));
+  await expect('terceiro não lê chamado alheio',request(base+ticket,'GET',other.token),false);
+  await expect('admin atualiza chamado de suporte',write(ticket,{status:'resolved'},admin.token,true));
+  await expect('config/ai negada para não-admin',request(base+'config/ai','GET',client.token),false);
+  await expect('cliente não altera config/featureFlags',write('config/featureFlags',{pagamentos:true},client.token,true),false);
+  await expect('admin grava config/featureFlags com ai360Central desligada',write('config/featureFlags',{explorar:true,pagamentos:false,ai360Central:false},admin.token,true));
+  const idemOrder='orders/req_'+client.id+'_idem'+suffix;
+  await expect('cliente cria solicitação com ID determinístico',write(idemOrder,{clientId:client.id,providerId:provider.id,status:'pending',paymentStatus:'unpaid',payoutProcessed:false,clientRequestId:'idem'+suffix,price:150},client.token));
+  await expect('reenvio duplicado no mesmo ID determinístico não sobrescreve pedido',write(idemOrder,{clientId:client.id,providerId:provider.id,status:'pending',paymentStatus:'unpaid',payoutProcessed:false,price:999},client.token),false);
   console.log('Concluído:',passed,'verificações reais HTTP em projeto demo.');
 }
 if (require.main===module) run().catch(e=>{console.error(e.message);process.exitCode=1;});

@@ -1,7 +1,7 @@
 name: Carajás 360 - iOS simulador sem deploy
 on:
   pull_request:
-    branches: [review/homologacao-segura-20261219]
+    branches: [main, review/homologacao-segura-20261219]
     types: [opened, reopened, synchronize]
 permissions:
   contents: read
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   simulator:
-    if: github.event.repository.private == false && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'review/ios-qa-20261219'
+    if: github.event.repository.private == false && github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'review/ios-qa-20261219' || github.event.pull_request.head.ref == 'homologacao/finalizacao-comercial')
     runs-on: macos-26
     timeout-minutes: 45
     steps:

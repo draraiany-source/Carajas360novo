@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:servico_conecta/core/catalog/service_catalog.dart';
 import 'package:servico_conecta/core/constants/app_constants.dart';
+import 'package:servico_conecta/core/theme/app_theme.dart';
 import 'package:servico_conecta/features/catalog/category_browse.dart';
 import 'package:servico_conecta/features/catalog/profession_picker.dart';
 import 'package:servico_conecta/features/catalog/provider_filters.dart';
@@ -382,6 +383,7 @@ void main() {
       await tester.binding.setSurfaceSize(size);
       await tester.pumpWidget(MaterialApp(
         debugShowCheckedModeBanner: false,
+        theme: AppTheme.light,
         home: Scaffold(
           body: RepaintBoundary(key: const Key('shot-boundary'), child: child),
         ),

@@ -1,7 +1,7 @@
 name: Carajás 360 - privacidade documental
 on:
   pull_request:
-    branches: [review/marketplace-qa-20261219]
+    branches: [main, review/marketplace-qa-20261219]
     types: [opened, reopened, synchronize]
 permissions:
   contents: read
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   documents:
-    if: github.event.repository.private == false && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'review/provider-docs-qa-20261220'
+    if: github.event.repository.private == false && github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'review/provider-docs-qa-20261220' || github.event.pull_request.head.ref == 'homologacao/finalizacao-comercial')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

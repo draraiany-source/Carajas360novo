@@ -1,7 +1,7 @@
 name: Carajás 360 - marketplace Functions emuladas
 on:
   pull_request:
-    branches: [review/homologacao-segura-20261219]
+    branches: [main, review/homologacao-segura-20261219]
     types: [opened, reopened, synchronize]
 permissions:
   contents: read
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   callable:
-    if: github.event.repository.private == false && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'review/marketplace-qa-20261219'
+    if: github.event.repository.private == false && github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'review/marketplace-qa-20261219' || github.event.pull_request.head.ref == 'homologacao/finalizacao-comercial')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -30,7 +30,7 @@ jobs:
         shell: bash
         run: bash tool/qa_marketplace_functions.sh
   browser:
-    if: github.event.repository.private == false && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'review/marketplace-qa-20261219'
+    if: github.event.repository.private == false && github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'review/marketplace-qa-20261219' || github.event.pull_request.head.ref == 'homologacao/finalizacao-comercial')
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:

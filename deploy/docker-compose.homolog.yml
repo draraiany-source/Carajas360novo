@@ -1,7 +1,6 @@
 # Stack Coolify / Docker Compose — Homologação Privada Carajás 360 (VPS Contabo)
 # NÃO usar para sobrescrever produção (carajas360.grupo360tech.com.br).
-# Recomenda-se subdomínio privado (ex.: hml.carajas360.grupo360tech.com.br) protegido por
-# Basic Auth do Traefik/Coolify ou Cloudflare Access até aprovação comercial.
+# Subdomínio privado recomendado: hml.carajas360.grupo360tech.com.br protegido por Basic Auth do Traefik/Coolify.
 
 services:
   carajas360-hml-web:
@@ -10,7 +9,10 @@ services:
       dockerfile: deploy/Dockerfile.web
       args:
         APP_ENV: homolog
+        FIREBASE_HOMOLOG_PROJECT: "${FIREBASE_HOMOLOG_PROJECT:-}"
         TRACKING_MAP_ENABLED: "false"
+        APP_CHECK_ENABLED: "${APP_CHECK_ENABLED:-false}"
+        APP_CHECK_WEB_SITE_KEY: "${APP_CHECK_WEB_SITE_KEY:-}"
     restart: unless-stopped
     expose:
       - "80"

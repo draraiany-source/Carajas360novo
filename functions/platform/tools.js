@@ -715,19 +715,60 @@ async function consultarIntegracaoWhatsApp(data, ctx) {
 async function excluirMinhaConta(data, ctx) {
   const blocked = needConfirm(data, ctx);
   if (blocked) return blocked;
+  const nowIso = ctx.now().toISOString();
   const conversations = await ctx.db.query('aiConversations', (d) => d.userId === ctx.uid);
   for (const doc of conversations) await ctx.db.delete(`aiConversations/${doc.id}`);
   const drafts = await ctx.db.query('serviceDrafts', (d) => d.clientId === ctx.uid);
   for (const doc of drafts) await ctx.db.delete(`serviceDrafts/${doc.id}`);
+  const favorites = await ctx.db.query('favorites', (d) => d.userId === ctx.uid);
+  for (const doc of favorites) await ctx.db.delete(`favorites/${doc.id}`);
+  const notifications = await ctx.db.query('notifications', (d) => d.userId === ctx.uid);
+  for (const doc of notifications) await ctx.db.delete(`notifications/${doc.id}`);
+
   await ctx.db.set(`users/${ctx.uid}`, {
-    deletionRequestedAt: ctx.now().toISOString(),
-    status: 'deletion_requested',
+    name: 'Conta excluída (LGPD)',
+    email: '',
+    phone: '',
+    cpf: '',
+    photoUrl: null,
+    fcmToken: null,
+    deletionRequestedAt: nowIso,
+    anonymizedAt: nowIso,
+    status: 'deleted_lgpd',
   }, { merge: true });
+
+  const provider = await ctx.db.get(`providers/${ctx.uid}`);
+  let providerDeactivated = false;
+  if (provider) {
+    await ctx.db.set(`providers/${ctx.uid}`, {
+      active: false,
+      bio: '',
+      phone: '',
+      photoUrl: null,
+      status: 'deleted_lgpd',
+      anonymizedAt: nowIso,
+    }, { merge: true });
+    providerDeactivated = true;
+  }
+
+  let authDeleted = false;
+  if (typeof ctx.deleteAuthUser === 'function') {
+    await ctx.deleteAuthUser(ctx.uid);
+    authDeleted = true;
+  }
+
   return ok({
     conversations: conversations.length,
     drafts: drafts.length,
+    favorites: favorites.length,
+    notifications: notifications.length,
+    anonymized: true,
+    providerDeactivated,
+    authDeleted,
     financialRecordsKept: true,
-  }, 'Pedido de exclusão registrado. Conversas e rascunhos foram apagados. Pedidos e pagamentos permanecem pelo prazo legal.');
+  }, authDeleted
+    ? 'Conta excluída e dados pessoais anonimizados conforme LGPD. Pedidos e pagamentos permanecem pelo prazo legal.'
+    : 'Pedido de exclusão registrado e dados pessoais anonimizados. Pedidos e pagamentos permanecem pelo prazo legal.');
 }
 
 const TOOLS = {

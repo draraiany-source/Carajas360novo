@@ -1,0 +1,39 @@
+{
+  "schema": "grupo360tech.matriz-unica/v1",
+  "updatedAt": "2026-12-28T21:45:00Z",
+  "project": {
+    "id": "carajas360",
+    "name": "Carajás 360",
+    "owner": "Grupo 360 Tech",
+    "repository": "https://github.com/draraiany-source/Carajas360novo",
+    "backupRepository": "https://github.com/draraiany-source/Carajas360",
+    "activePr": "https://github.com/draraiany-source/Carajas360novo/pull/6",
+    "activeBranch": "homologacao/finalizacao-comercial",
+    "referenceUrl": "https://carajas360.grupo360tech.com.br",
+    "referenceUrlStatus": "tls_error_ERR_CERT_AUTHORITY_INVALID",
+    "recommendedStagingUrl": "https://hml.carajas360.grupo360tech.com.br"
+  },
+  "governance": {
+    "additionalBudgetBrl": 0,
+    "hostingTarget": "VPS Contabo via Coolify",
+    "productionModified": false,
+    "realBillingEnabled": false,
+    "ai360RealEnabled": false,
+    "purplePaletteUsed": false,
+    "commercialPlansCount": 5,
+    "commercialPlansDefinitivePrices": false,
+    "otherGroupAppsModified": false
+  },
+  "completion": {
+    "technicalReadinessPercent": 96,
+    "operationalReleasePercent": 45,
+    "weightedOverallPercent": 78,
+    "status": "pronto_para_homologacao_privada_aguardando_credenciais_infra"
+  },
+  "externalBlockers": [
+    "Acesso SSH/Coolify e DNS na VPS Contabo para corrigir TLS e publicar hml.carajas360.grupo360tech.com.br (coordenação com Theo)",
+    "Projeto Firebase separado de homologação e execução de flutterfire configure fora do Git",
+    "Regeneração do projeto Xcode definitivo (ios/Runner.xcodeproj) em Mac + keystore Android de assinatura para lojas"
+  ],
+  "nextMilestone": "Subir container Coolify de homologação privada + validar PWA no iPhone da diretoria"
+}
