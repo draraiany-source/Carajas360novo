@@ -209,4 +209,19 @@ void main() {
     expect(AppColors.primary, const Color(0xFF146B34));
     expect(AppColors.gold, const Color(0xFFF5C400));
   });
+
+  test('Preparação para lojas Android e iOS: PrivacyInfo.xcprivacy, key.properties.example e gitignore íntegros', () {
+    final privacy = File('ios/Runner/PrivacyInfo.xcprivacy').readAsStringSync();
+    expect(privacy.contains('NSPrivacyTracking'), isTrue);
+    expect(privacy.contains('CA92.1'), isTrue);
+    expect(privacy.contains('C617.1'), isTrue);
+    expect(privacy.contains('35F9.1'), isTrue);
+    expect(privacy.contains('E174.1'), isTrue);
+
+    expect(File('android/key.properties.example').existsSync(), isTrue);
+    final gitignore = File('.gitignore').readAsStringSync();
+    expect(gitignore.contains('android/key.properties'), isTrue);
+    expect(gitignore.contains('*.jks'), isTrue);
+    expect(File('deploy/PUBLICACAO_LOJAS_ANDROID_IOS.md').existsSync(), isTrue);
+  });
 }

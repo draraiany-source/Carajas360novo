@@ -1,6 +1,6 @@
 {
   "schema": "grupo360tech.matriz-unica/v1",
-  "updatedAt": "2026-12-28T22:28:00Z",
+  "updatedAt": "2026-12-28T22:38:00Z",
   "project": {
     "id": "carajas360",
     "name": "Carajás 360",
@@ -15,7 +15,7 @@
   },
   "governance": {
     "additionalBudgetBrl": 0,
-    "hostingTarget": "VPS Contabo via Coolify (exclusivo — nunca Render)",
+    "hostingTarget": "VPS Contabo via Coolify (exclusivo — nunca Render nem Codespaces)",
     "productionModified": false,
     "realBillingEnabled": false,
     "ai360RealEnabled": false,
@@ -24,23 +24,49 @@
     "commercialPlansDefinitivePrices": false,
     "otherGroupAppsModified": false
   },
+  "adminConfigurable": {
+    "commissionRate": { "min": 0.01, "max": 0.30, "default": 0.15, "doc": "config/platform" },
+    "cashbackRate": { "min": 0.00, "max": 0.15, "default": 0.02, "doc": "config/platform" },
+    "commercialPlans": { "tiers": 5, "pricingLocked": true, "doc": "config/commercialPlans" },
+    "regionalAdvertising": {
+      "flags": ["regionalAdsEnabled", "featuredSlotsLimit", "adApprovalRequired"],
+      "collections": ["banners", "coupons"],
+      "doc": "config/platform"
+    }
+  },
+  "storeReadiness": {
+    "android": {
+      "applicationId": "br.com.servicoconecta",
+      "releaseSigningGuard": true,
+      "keyPropertiesTemplateUtf8": true,
+      "ciApkArtifactName": "carajas360-android-qa-apk"
+    },
+    "ios": {
+      "bundleIdentifier": "br.com.servicoconecta",
+      "privacyManifestReady": true,
+      "privacyManifestPath": "ios/Runner/PrivacyInfo.xcprivacy",
+      "simulatorCiVerified": true
+    },
+    "publicationManual": "deploy/PUBLICACAO_LOJAS_ANDROID_IOS.md"
+  },
   "verification": {
-    "totalAutomatedChecksPassed": 461,
+    "totalAutomatedChecksPassed": 462,
     "totalAutomatedChecksFailed": 0,
     "screensAuditedCount": 39,
     "viewportsValidated": ["iPhone SE", "iPhone 15", "Android", "Tablet", "Desktop"],
     "live4RoleE2eChecksPassed": 10,
-    "simulatedCommissionAndRefundVerified": true,
+    "simulatedCommissionCashbackAndRefundVerified": true,
     "firebaseHomologScriptVerified": true,
     "iphoneChecklistReady": true,
     "backupRestoreSha256Verified": true
   },
   "ciProofs": {
+    "lastCompletedCycleAll4GreenSha": "598ad5f",
     "qaAndroidAndBrowser": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52396365263",
     "androidQaApkSha256": "54596507351132d41261eaa3733c8c29ea70a5d2c352722df6e99019da608f40",
-    "marketplaceFunctionsAndBrowser": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52396365238",
-    "providerDocs4Emulators": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52396365251",
-    "iosSimulatorMacos": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52392406326"
+    "marketplaceFunctionsAndBrowser": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52399291294",
+    "providerDocs4Emulators": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52399291326",
+    "iosSimulatorMacos": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52396365319"
   },
   "completion": {
     "technicalPercent": 99,
@@ -48,10 +74,10 @@
     "operationalPercent": 60,
     "commercialLaunchPercent": 50,
     "weightedOverallPercent": 81,
-    "status": "engenharia_pronta_pacote_definitivo_validado_aguardando_contabo_firebase_hml_e_iphone"
+    "status": "engenharia_pronta_entregaveis_individuais_e_lojas_preparados_aguardando_drive_contabo_e_iphone"
   },
   "externalBlockers": [
-    "Conexão do plugin Google Drive para envio direto do pacote carajas360-homolog-contabo-latest.tar.gz ao Theo",
+    "Conexão do plugin Google Drive para envio direto do pacote de 38 MB e entregáveis separados ao Theo",
     "Execução pelo Theo na VPS Contabo / Coolify (exclusivo, sem Render) + correção TLS de carajas360.grupo360tech.com.br",
     "Criação e vínculo do projeto Firebase separado de homologação via deploy/configure-firebase-homolog.sh",
     "Validação humana real pelo iPhone seguindo deploy/HOMOLOGACAO_IPHONE_CHECKLIST.md",

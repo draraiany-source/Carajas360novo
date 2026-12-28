@@ -143,7 +143,9 @@ class PlansScreen extends StatelessWidget {
             : base.summary,
         features: features.isEmpty ? base.features : features,
         icon: base.icon,
-        highlight: base.highlight,
+        highlight: entry['highlight'] is bool
+            ? entry['highlight'] as bool
+            : base.highlight,
       );
     }).toList();
   }

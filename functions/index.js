@@ -798,15 +798,19 @@ exports.walletOp = functions.region(REGION).https.onCall(async (data, context) =
         throw httpsError('permission-denied', 'Sem permissão');
       }
       if (order.cashbackGranted) return { ok: true, already: true };
-      const cashback = policy.round2(Number(order.price || 0) * 0.02);
+      const cfgSnap = await tx.get(db.collection('config').doc('platform'));
+      const cashbackRate = policy.resolveCashbackRate(
+        cfgSnap.exists ? cfgSnap.data()?.cashbackRate : undefined,
+      );
+      const cashback = policy.round2(Number(order.price || 0) * cashbackRate);
       if (cashback > 0) {
         await adjustWalletTx(
           tx, order.clientId, 'credit', cashback,
-          `Cashback: ${order.title || 'Serviço'}`, '🎁', { orderId },
+          `Cashback: ${order.title || 'Serviço'}`, '🎁', { orderId, cashbackRate },
         );
       }
-      tx.update(orderRef, { cashbackGranted: true });
-      return { ok: true, cashback };
+      tx.update(orderRef, { cashbackGranted: true, cashbackRate, cashbackAmount: cashback });
+      return { ok: true, cashback, cashbackRate };
     });
   }
 

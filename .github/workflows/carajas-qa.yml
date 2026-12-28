@@ -37,6 +37,24 @@ jobs:
       - name: Validação isolada
         shell: bash
         run: bash tool/qa_cloud.sh
+      - name: Publicar APK Android QA e checksum como artefato
+        if: success() && hashFiles('build/app/outputs/flutter-apk/app-debug.apk') != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/apk
+          cp build/app/outputs/flutter-apk/app-debug.apk dist/apk/carajas360-homolog-qa-android.apk
+          (cd dist/apk && sha256sum carajas360-homolog-qa-android.apk > carajas360-homolog-qa-android.apk.sha256)
+          cat dist/apk/carajas360-homolog-qa-android.apk.sha256
+      - name: Upload artefato APK Android QA
+        if: success() && hashFiles('dist/apk/carajas360-homolog-qa-android.apk') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: carajas360-android-qa-apk
+          path: |
+            dist/apk/carajas360-homolog-qa-android.apk
+            dist/apk/carajas360-homolog-qa-android.apk.sha256
+          retention-days: 30
   browser:
     if: github.event.repository.private == false && github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.head.ref == 'review/homologacao-segura-20261219' || github.event.pull_request.head.ref == 'homologacao/finalizacao-comercial')
     runs-on: ubuntu-24.04

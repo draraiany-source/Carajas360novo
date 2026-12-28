@@ -15,6 +15,7 @@ DEMO_IOS_KEY = "A" + "0" * 38
 NATIVE_FILES = {
     "Podfile", "Runner/AppDelegate.swift", "Runner/GeneratedPluginRegistrant.h",
     "Runner/GeneratedPluginRegistrant.m", "Runner/Info.plist",
+    "Runner/PrivacyInfo.xcprivacy",
     "Runner/GoogleService-Info.plist", "Runner/Base.lproj/LaunchScreen.storyboard",
     "Runner/Assets.xcassets/Contents.json",
     *{"Runner/Assets.xcassets/AppIcon.appiconset/" + name for name in (
@@ -96,6 +97,8 @@ def prepare(app: pathlib.Path, template: pathlib.Path):
     shutil.copyfile(old_assets / "Contents.json", assets / "Contents.json")
     launch = "Runner/Base.lproj/LaunchScreen.storyboard"
     shutil.copyfile(saved / launch, src / launch)
+    privacy = "Runner/PrivacyInfo.xcprivacy"
+    shutil.copyfile(saved / privacy, src / privacy)
     options.write_text(dart_qa.replace("iosBundleId: '" + OFFICIAL + "'", "iosBundleId: '" + QA + "'"))
     print("PASS: scaffold iOS QA separado; quatro permissões preservadas; configuração Dart demo; originais mantidos.")
     print("Firebase iOS usa opções Dart explícitas; Google Sign-In, push e assinatura não homologados.")

@@ -213,9 +213,30 @@ async function workflow() {
       active: true,
       verified: true,
     }),
-    seed('config/platform', { commissionRate: 0.12 }),
   ]);
-  pass('4 perfis (Cliente, Prestador, Empresa, Admin) + conta LGPD provisionados no emulador');
+
+  // Admin configura comissão (12%), cashback (5%), publicidade regional e planos comerciais sem preços fixos; cliente é bloqueado (403)
+  const clientConfigDenied = await patchAsUser('config/platform', client, { commissionRate: 0.01 });
+  assert.equal(clientConfigDenied.status, 403);
+  const adminPlatformSave = await patchAsUser('config/platform', admin, {
+    commissionRate: 0.12,
+    cashbackRate: 0.05,
+    regionalAdsEnabled: true,
+    featuredSlotsLimit: 8,
+    adApprovalRequired: true,
+  });
+  assert.equal(adminPlatformSave.status, 200);
+
+  const clientPlansDenied = await patchAsUser('config/commercialPlans', client, { pricingLocked: false });
+  assert.equal(clientPlansDenied.status, 403);
+  const adminPlansSave = await patchAsUser('config/commercialPlans', admin, {
+    pricingLocked: true,
+    plans: {
+      premium: { name: 'Premium Regional', badge: 'Completo', highlight: true, pricingMode: 'sob_consulta' },
+    },
+  });
+  assert.equal(adminPlansSave.status, 200);
+  pass('4 perfis provisionados + admin configura comissão (12%), cashback (5%), publicidade e planos (terceiro bloqueado 403)');
 
   // 2. Rascunho -> Confirmação -> Proteção contra duplicidade
   const draft = await call('criarRascunhoSolicitacao', client, {
@@ -259,7 +280,7 @@ async function workflow() {
   assert.equal(charge.data.approved, false);
   pass('aceite do prestador e bloqueio de cobrança real (aguardando_credenciais)');
 
-  // 4. Pagamento simulado -> início -> conclusão -> comissão 12% + repasse + cashback + avaliação
+  // 4. Pagamento simulado -> início -> conclusão -> comissão 12% + repasse + cashback 5% + avaliação
   const simPayId = `pay_sim_${suffix}`;
   await seed(`payments/${simPayId}`, {
     orderId,
@@ -290,10 +311,11 @@ async function workflow() {
 
   const cb1 = await call('walletOp', client, { op: 'cashback', orderId });
   assert.equal(cb1.ok, true);
-  assert.equal(cb1.cashback, 4);
+  assert.equal(cb1.cashbackRate, 0.05);
+  assert.equal(cb1.cashback, 10);
   const cb2 = await call('walletOp', client, { op: 'cashback', orderId });
   assert.equal(cb2.already, true);
-  pass('cashback de 2% creditado uma única vez ao cliente (idempotente)');
+  pass('cashback configurável (5% = R$10) creditado uma única vez ao cliente (idempotente)');
 
   const rev1 = await call('cadastrarAvaliacao', client, {
     orderId,

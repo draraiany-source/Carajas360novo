@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { canPayout, resolveCommissionRate } = require('../orderPolicy');
+const { canPayout, resolveCommissionRate, resolveCashbackRate } = require('../orderPolicy');
 const { createRefundService, isSimulatedRefundAllowed } = require('./refund');
 
 function makeTxDb(initial) {
@@ -33,12 +33,19 @@ const DEMO_ENV = {
   PAYMENTS_ENABLED: 'false',
 };
 
-test('comissão editável pelo admin respeita limites seguros (1% a 30%) e padrão 15%', () => {
+test('comissão e cashback editáveis pelo admin respeitam limites seguros (comissão 1%-30%, cashback 0%-15%)', () => {
   assert.equal(resolveCommissionRate(undefined), 0.15);
   assert.equal(resolveCommissionRate(0.12), 0.12);
   assert.equal(resolveCommissionRate(0.20), 0.20);
   assert.equal(resolveCommissionRate(0), 0.15);
   assert.equal(resolveCommissionRate(0.90), 0.15);
+
+  assert.equal(resolveCashbackRate(undefined), 0.02);
+  assert.equal(resolveCashbackRate(0), 0);
+  assert.equal(resolveCashbackRate(0.05), 0.05);
+  assert.equal(resolveCashbackRate(0.15), 0.15);
+  assert.equal(resolveCashbackRate(-0.01), 0.02);
+  assert.equal(resolveCashbackRate(0.50), 0.02);
 
   const custom = canPayout({
     status: 'completed',

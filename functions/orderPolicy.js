@@ -65,11 +65,23 @@ function completeBlockReason(currentStatus, paymentStatus) {
 
 const MIN_COMMISSION_RATE = 0.01;
 const MAX_COMMISSION_RATE = 0.30;
+const DEFAULT_CASHBACK_RATE = 0.02;
+const MIN_CASHBACK_RATE = 0.0;
+const MAX_CASHBACK_RATE = 0.15;
 
 function resolveCommissionRate(raw) {
   const n = Number(raw);
   if (!Number.isFinite(n) || n < MIN_COMMISSION_RATE || n > MAX_COMMISSION_RATE) {
     return COMMISSION_RATE;
+  }
+  return Math.round(n * 10000) / 10000;
+}
+
+function resolveCashbackRate(raw) {
+  if (raw === undefined || raw === null || raw === '') return DEFAULT_CASHBACK_RATE;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < MIN_CASHBACK_RATE || n > MAX_CASHBACK_RATE) {
+    return DEFAULT_CASHBACK_RATE;
   }
   return Math.round(n * 10000) / 10000;
 }
@@ -109,11 +121,15 @@ module.exports = {
   COMMISSION_RATE,
   MIN_COMMISSION_RATE,
   MAX_COMMISSION_RATE,
+  DEFAULT_CASHBACK_RATE,
+  MIN_CASHBACK_RATE,
+  MAX_CASHBACK_RATE,
   SENSITIVE_FIELDS,
   TRANSITIONS,
   ACTIONS,
   round2,
   resolveCommissionRate,
+  resolveCashbackRate,
   isAllowedTransition,
   targetStatus,
   actorMayPerform,

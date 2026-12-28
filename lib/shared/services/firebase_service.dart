@@ -1819,15 +1819,25 @@ class FS {
   // Documento único em config/platform. Lido pelo app inteiro (ex.:
   // AppConst.commission é o valor padrão de fallback caso este
   // documento ainda não exista) e editável apenas pelo admin.
-  static Stream<Map<String, dynamic>> platformConfigStream() =>
-      _db.collection('config').doc('platform').snapshots().map((d) =>
-          d.data() ??
-          {
-            'commissionRate': AppConst.commission,
-            'maintenanceMode': false,
-            'supportEmail': 'suporte@grupo360tech.com.br',
-            'supportPhone': ''
-          });
+  static const Map<String, dynamic> _defaultPlatformConfig = {
+    'commissionRate': AppConst.commission,
+    'cashbackRate': 0.02,
+    'regionalAdsEnabled': true,
+    'featuredSlotsLimit': 6,
+    'adApprovalRequired': true,
+    'maintenanceMode': false,
+    'supportEmail': 'suporte@grupo360tech.com.br',
+    'supportPhone': '',
+  };
+
+  static Stream<Map<String, dynamic>> platformConfigStream() => _safeStream(
+        () => _db
+            .collection('config')
+            .doc('platform')
+            .snapshots()
+            .map((d) => {..._defaultPlatformConfig, ...?d.data()}),
+        _defaultPlatformConfig,
+      );
 
   static Future<void> updatePlatformConfig(Map<String, dynamic> data,
       {String? adminName}) async {
@@ -1836,6 +1846,47 @@ class FS {
         SetOptions(merge: true));
     await logAdminAction('Atualizou configurações da plataforma',
         target: 'platform', adminName: adminName, details: data);
+  }
+
+  /// Modalidades comerciais configuráveis em `config/commercialPlans` (sem preços definitivos).
+  static Stream<Map<String, dynamic>> commercialPlansStream() => _safeStream(
+        () => _db
+            .collection('config')
+            .doc('commercialPlans')
+            .snapshots()
+            .map((d) => d.data() ?? const <String, dynamic>{}),
+        const <String, dynamic>{},
+      );
+
+  static Future<void> saveCommercialPlan(
+    String planId,
+    Map<String, dynamic> spec, {
+    String? adminName,
+  }) async {
+    final clean = <String, dynamic>{
+      'name': (spec['name'] ?? '').toString().trim(),
+      'badge': (spec['badge'] ?? '').toString().trim(),
+      'summary': (spec['summary'] ?? '').toString().trim(),
+      'features': (spec['features'] is List)
+          ? (spec['features'] as List)
+              .map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty)
+              .toList()
+          : const <String>[],
+      'highlight': spec['highlight'] == true,
+      'pricingMode': 'sob_consulta',
+    };
+    await _db.collection('config').doc('commercialPlans').set({
+      'plans': {planId: clean},
+      'pricingLocked': true,
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+    await logAdminAction(
+      'Atualizou modalidade comercial',
+      target: planId,
+      adminName: adminName,
+      details: {'name': clean['name'], 'highlight': clean['highlight']},
+    );
   }
 
   static Stream<List<AuditLogModel>> auditLogStream({int limit = 100}) => _db

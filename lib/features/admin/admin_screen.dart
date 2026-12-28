@@ -15,6 +15,7 @@ import '../../core/catalog/service_catalog.dart';
 import '../../features/home/home_layout.dart';
 import '../../shared/widgets/official_icon.dart';
 import '../../shared/widgets/widgets.dart';
+import '../profile/plans_screen.dart';
 import '../tia/admin_ai_panel.dart';
 
 // ─────────────────────────────────────────────────────────────
@@ -1472,14 +1473,20 @@ class _SettingsTab extends StatefulWidget {
 
 class _SettingsTabState extends State<_SettingsTab> {
   final _commissionCtrl = TextEditingController();
+  final _cashbackCtrl = TextEditingController();
+  final _featuredSlotsCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
+  bool _regionalAdsEnabled = true;
+  bool _adApprovalRequired = true;
   bool _maintenanceMode = false;
   bool _loaded = false, _saving = false;
 
   @override
   void dispose() {
     _commissionCtrl.dispose();
+    _cashbackCtrl.dispose();
+    _featuredSlotsCtrl.dispose();
     _emailCtrl.dispose();
     _phoneCtrl.dispose();
     super.dispose();
@@ -1491,25 +1498,60 @@ class _SettingsTabState extends State<_SettingsTab> {
     _commissionCtrl.text =
         (((config['commissionRate'] as num?) ?? AppConst.commission) * 100)
             .toStringAsFixed(0);
+    _cashbackCtrl.text =
+        (((config['cashbackRate'] as num?) ?? 0.02) * 100).toStringAsFixed(0);
+    _featuredSlotsCtrl.text =
+        ((config['featuredSlotsLimit'] as num?) ?? 6).toInt().toString();
+    _regionalAdsEnabled = (config['regionalAdsEnabled'] as bool?) ?? true;
+    _adApprovalRequired = (config['adApprovalRequired'] as bool?) ?? true;
     _emailCtrl.text = config['supportEmail'] ?? '';
     _phoneCtrl.text = config['supportPhone'] ?? '';
     _maintenanceMode = config['maintenanceMode'] ?? false;
   }
 
   Future<void> _save() async {
+    final commPct =
+        double.tryParse(_commissionCtrl.text.replaceAll(',', '.')) ?? 15;
+    final cashPct =
+        double.tryParse(_cashbackCtrl.text.replaceAll(',', '.')) ?? 2;
+    final slots = int.tryParse(_featuredSlotsCtrl.text.trim()) ?? 6;
+    if (commPct < 1 || commPct > 30) {
+      snack(context, 'Comissão deve ficar entre 1% e 30%.',
+          bg: AppColors.error);
+      return;
+    }
+    if (cashPct < 0 || cashPct > 15) {
+      snack(context, 'Cashback deve ficar entre 0% e 15%.', bg: AppColors.error);
+      return;
+    }
+    if (slots < 1 || slots > 30) {
+      snack(context, 'Limite de espaços de destaque deve ficar entre 1 e 30.',
+          bg: AppColors.error);
+      return;
+    }
     setState(() => _saving = true);
-    final rate =
-        (double.tryParse(_commissionCtrl.text.replaceAll(',', '.')) ?? 15) /
-            100;
-    await FS.updatePlatformConfig({
-      'commissionRate': rate,
-      'supportEmail': _emailCtrl.text.trim(),
-      'supportPhone': _phoneCtrl.text.trim(),
-      'maintenanceMode': _maintenanceMode,
-    });
-    if (mounted) {
-      setState(() => _saving = false);
-      snack(context, '✅ Configurações salvas!', bg: AppColors.secondary);
+    try {
+      await FS.updatePlatformConfig({
+        'commissionRate': commPct / 100,
+        'cashbackRate': cashPct / 100,
+        'regionalAdsEnabled': _regionalAdsEnabled,
+        'featuredSlotsLimit': slots,
+        'adApprovalRequired': _adApprovalRequired,
+        'supportEmail': _emailCtrl.text.trim(),
+        'supportPhone': _phoneCtrl.text.trim(),
+        'maintenanceMode': _maintenanceMode,
+      });
+      if (mounted) {
+        snack(context, '✅ Configurações financeiras, publicidade e suporte salvas!',
+            bg: AppColors.secondary);
+      }
+    } catch (_) {
+      if (mounted) {
+        snack(context, 'Não foi possível salvar as configurações.',
+            bg: AppColors.error);
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -1517,27 +1559,97 @@ class _SettingsTabState extends State<_SettingsTab> {
   Widget build(BuildContext context) => StreamBuilder<Map<String, dynamic>>(
         stream: FS.platformConfigStream(),
         builder: (_, snap) {
-          if (!snap.hasData)
+          if (!snap.hasData) {
             return const Center(child: CircularProgressIndicator());
+          }
           _loadOnce(snap.data!);
           return SingleChildScrollView(
               padding: const EdgeInsets.all(16),
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Comissão da plataforma',
+                    const Text('Comissão e Cashback (configuráveis)',
                         style: TextStyle(
                             fontWeight: FontWeight.w800, fontSize: 16)),
                     const SizedBox(height: 4),
-                    const Text('Percentual retido em cada serviço concluído',
+                    const Text(
+                        'Valores aplicados automaticamente nas Cloud Functions em serviços concluídos (limites seguros: comissão 1%–30%, cashback 0%–15%).',
                         style: TextStyle(
                             fontSize: 12, color: AppColors.textLight)),
                     const SizedBox(height: 10),
+                    Row(children: [
+                      Expanded(
+                        child: TextFormField(
+                          controller: _commissionCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Comissão da plataforma',
+                            suffixText: '%',
+                            hintText: '15',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: TextFormField(
+                          controller: _cashbackCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Cashback do cliente',
+                            suffixText: '%',
+                            hintText: '2',
+                          ),
+                        ),
+                      ),
+                    ]),
+                    const SizedBox(height: 20),
+                    const Text('Publicidade e destaque regional',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w800, fontSize: 16)),
+                    const SizedBox(height: 4),
+                    const Text(
+                        'Controla a vitrine patrocinada, banners da aba Marketing e aprovação prévia de anúncios regionais.',
+                        style: TextStyle(
+                            fontSize: 12, color: AppColors.textLight)),
+                    const SizedBox(height: 10),
+                    Container(
+                      decoration: AppDecorations.card(r: 14),
+                      child: Column(children: [
+                        SwitchListTile(
+                          title: const Text('Publicidade regional ativa',
+                              style: TextStyle(
+                                  fontWeight: FontWeight.w700, fontSize: 14)),
+                          subtitle: const Text(
+                              'Exibe espaços de destaque e banners aprovados na vitrine regional',
+                              style: TextStyle(fontSize: 11)),
+                          value: _regionalAdsEnabled,
+                          onChanged: (v) =>
+                              setState(() => _regionalAdsEnabled = v),
+                        ),
+                        const Divider(height: 1),
+                        SwitchListTile(
+                          title: const Text('Exigir aprovação administrativa',
+                              style: TextStyle(
+                                  fontWeight: FontWeight.w700, fontSize: 14)),
+                          subtitle: const Text(
+                              'Todo banner ou destaque comercial precisa de validação antes de ir ao ar',
+                              style: TextStyle(fontSize: 11)),
+                          value: _adApprovalRequired,
+                          onChanged: (v) =>
+                              setState(() => _adApprovalRequired = v),
+                        ),
+                      ]),
+                    ),
+                    const SizedBox(height: 10),
                     TextFormField(
-                        controller: _commissionCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                            suffixText: '%', hintText: '15')),
+                      controller: _featuredSlotsCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Limite de espaços em destaque simultâneos',
+                        prefixIcon: Icon(Icons.campaign_outlined),
+                        hintText: '6',
+                      ),
+                    ),
                     const SizedBox(height: 20),
                     const Text('Contato de suporte',
                         style: TextStyle(
@@ -1565,7 +1677,6 @@ class _SettingsTabState extends State<_SettingsTab> {
                               'Bloqueia o acesso de clientes e prestadores temporariamente',
                               style: TextStyle(fontSize: 11)),
                           value: _maintenanceMode,
-                          activeColor: AppColors.error,
                           onChanged: (v) =>
                               setState(() => _maintenanceMode = v),
                         )),
@@ -1590,10 +1701,186 @@ class _SettingsTabState extends State<_SettingsTab> {
                                       fontSize: 15)),
                         )),
                     const SizedBox(height: 24),
+                    const _CommercialPlansAdminSection(),
+                    const SizedBox(height: 24),
                     const _FeatureFlagsSection(),
                   ]));
         },
       );
+}
+
+class _CommercialPlansAdminSection extends StatelessWidget {
+  const _CommercialPlansAdminSection();
+
+  Future<void> _editPlan(
+    BuildContext context,
+    CommercialPlanSpec base,
+    Map<String, dynamic>? existing,
+  ) async {
+    final nameCtrl =
+        TextEditingController(text: (existing?['name'] as String?) ?? base.name);
+    final badgeCtrl = TextEditingController(
+        text: (existing?['badge'] as String?) ?? base.badge);
+    final summaryCtrl = TextEditingController(
+        text: (existing?['summary'] as String?) ?? base.summary);
+    final currentFeatures = existing?['features'] is List
+        ? (existing!['features'] as List).map((e) => e.toString()).toList()
+        : base.features;
+    final featuresCtrl =
+        TextEditingController(text: currentFeatures.join('\n'));
+    bool highlight = existing?['highlight'] is bool
+        ? existing!['highlight'] as bool
+        : base.highlight;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSt) => AlertDialog(
+          title: Text('Configurar: ${base.name}'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Preços definitivos permanecem bloqueados (sob consulta) até autorização comercial.',
+                  style: TextStyle(fontSize: 11, color: AppColors.textLight),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(labelText: 'Nome da modalidade'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: badgeCtrl,
+                  decoration: const InputDecoration(labelText: 'Selo / Público'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: summaryCtrl,
+                  maxLines: 2,
+                  decoration: const InputDecoration(labelText: 'Resumo'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: featuresCtrl,
+                  maxLines: 4,
+                  decoration: const InputDecoration(
+                    labelText: 'Benefícios (um por linha)',
+                  ),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Destacar na vitrine de planos',
+                      style: TextStyle(fontSize: 13)),
+                  value: highlight,
+                  onChanged: (v) => setSt(() => highlight = v),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancelar'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Salvar plano'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (saved == true) {
+      final feats = featuresCtrl.text
+          .split('\n')
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+      await FS.saveCommercialPlan(base.id, {
+        'name': nameCtrl.text.trim().isEmpty ? base.name : nameCtrl.text.trim(),
+        'badge':
+            badgeCtrl.text.trim().isEmpty ? base.badge : badgeCtrl.text.trim(),
+        'summary': summaryCtrl.text.trim().isEmpty
+            ? base.summary
+            : summaryCtrl.text.trim(),
+        'features': feats.isEmpty ? base.features : feats,
+        'highlight': highlight,
+      });
+      if (context.mounted) {
+        snack(context, 'Modalidade "${base.name}" atualizada (sem cobrança real).',
+            bg: AppColors.secondary);
+      }
+    }
+    nameCtrl.dispose();
+    badgeCtrl.dispose();
+    summaryCtrl.dispose();
+    featuresCtrl.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<Map<String, dynamic>>(
+      stream: FS.commercialPlansStream(),
+      builder: (context, snap) {
+        final rawPlans =
+            (snap.data?['plans'] as Map?)?.cast<String, dynamic>() ?? const {};
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Planos comerciais configuráveis (5 modalidades)',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+            const SizedBox(height: 4),
+            const Text(
+                'Edite títulos, resumos, benefícios e destaque em config/commercialPlans. Sem preços definitivos nem cobranças reais.',
+                style: TextStyle(fontSize: 12, color: AppColors.textLight)),
+            const SizedBox(height: 10),
+            Container(
+              decoration: AppDecorations.card(r: 14),
+              child: Column(
+                children: [
+                  for (var i = 0; i < kDefaultCommercialPlans.length; i++) ...[
+                    Builder(builder: (_) {
+                      final base = kDefaultCommercialPlans[i];
+                      final remote =
+                          (rawPlans[base.id] as Map?)?.cast<String, dynamic>();
+                      final title = (remote?['name'] as String?) ?? base.name;
+                      final badge = (remote?['badge'] as String?) ?? base.badge;
+                      final highlighted = remote?['highlight'] is bool
+                          ? remote!['highlight'] as bool
+                          : base.highlight;
+                      return ListTile(
+                        leading: Icon(base.icon, color: AppColors.primary),
+                        title: Text(
+                          highlighted ? '$title ★' : title,
+                          style: const TextStyle(
+                              fontWeight: FontWeight.w700, fontSize: 14),
+                        ),
+                        subtitle: Text(
+                          '$badge · Preço sob consulta (configurável)',
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                        trailing: IconButton(
+                          tooltip: 'Editar modalidade',
+                          icon: const Icon(Icons.edit_outlined),
+                          onPressed: () => _editPlan(context, base, remote),
+                        ),
+                      );
+                    }),
+                    if (i < kDefaultCommercialPlans.length - 1)
+                      const Divider(height: 1),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
 }
 
 class _FeatureFlagsSection extends StatefulWidget {
