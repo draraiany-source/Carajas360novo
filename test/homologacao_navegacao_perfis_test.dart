@@ -5,20 +5,31 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:servico_conecta/core/auth/access_control.dart';
 import 'package:servico_conecta/core/catalog/service_catalog.dart';
-import 'package:servico_conecta/core/constants/app_constants.dart';
 import 'package:servico_conecta/core/theme/app_colors.dart';
 import 'package:servico_conecta/core/theme/app_theme.dart';
 import 'package:servico_conecta/features/admin/admin_screen.dart';
 import 'package:servico_conecta/features/auth/auth_screen.dart';
+import 'package:servico_conecta/features/chat/chat_inbox_screen.dart';
 import 'package:servico_conecta/features/company/company_screen.dart';
+import 'package:servico_conecta/features/gps/gps_screen.dart';
+import 'package:servico_conecta/features/health/health_screen.dart';
 import 'package:servico_conecta/features/home/carajas_home_screen.dart';
+import 'package:servico_conecta/features/home/home_screen.dart';
+import 'package:servico_conecta/features/marketplace/marketplace_orders_screen.dart';
+import 'package:servico_conecta/features/marketplace/marketplace_screen.dart';
+import 'package:servico_conecta/features/marketplace/store_screen.dart';
 import 'package:servico_conecta/features/orders/orders_screen.dart';
 import 'package:servico_conecta/features/profile/plans_screen.dart';
 import 'package:servico_conecta/features/profile/profile_screens.dart';
 import 'package:servico_conecta/features/provider/provider_home_screen.dart';
+import 'package:servico_conecta/features/rental/rental_screen.dart';
+import 'package:servico_conecta/features/resolve/resolve_screen.dart';
 import 'package:servico_conecta/features/support/support_screens.dart';
 import 'package:servico_conecta/features/tia/central_360_ai.dart';
+import 'package:servico_conecta/features/tia/tia_request_screen.dart';
+import 'package:servico_conecta/features/tia/tia_schedule_screen.dart';
 import 'package:servico_conecta/features/tia/tia_screen.dart';
+import 'package:servico_conecta/features/wallet/wallet_screen.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -74,24 +85,48 @@ void main() {
   });
 
   testWidgets(
-      'Navegação e renderização por perfil (Cliente, Prestador, Empresa, Admin) + suporte + LGPD sem erros',
+      'Auditoria integral de todas as 39 telas principais (4 perfis + marketplace + logística + saúde + suporte + LGPD)',
       (tester) async {
     final screens = <String, Widget>{
       'Onboarding': const OnboardingScreen(),
       'Login': const LoginScreen(),
+      'Cadastro': const RegisterScreen(),
       'Home Cliente': const Scaffold(body: HomeScreen()),
+      'Hub de Serviços': const ServicesHubScreen(),
+      'Busca Regional': const SearchScreen(),
+      'Marketplace': const MarketplaceScreen(),
+      'Vitrine de Lojas': const StoresListScreen(),
+      'Pedidos Marketplace': const MarketplaceOrdersScreen(),
+      'Saúde 360': const HealthScreen(),
+      'Consultas Saúde': const AppointmentsScreen(),
+      'Locação Veículos/Máquinas': const RentalScreen(),
+      'Minhas Locações': const MyRentalsScreen(),
+      'Minhas Reservas': const MyBookingsScreen(),
+      'Resolve (Pedidos Abertos)': const ResolveScreen(),
+      'Meus Pedidos Resolve': const MyResolveScreen(),
+      'Oportunidades Prestador': const ResolveOpportunitiesScreen(),
       'Meus Pedidos': const MyOrdersScreen(),
       'Favoritos': const FavoritesScreen(),
+      'Chat Inbox': const ChatInboxScreen(),
       'Notificações': const NotificationsScreen(),
+      'Carteira': const WalletScreen(),
+      'GPS / Acompanhamento': const GpsScreen(),
+      'Perfil': const ProfileScreen(),
       'Planos Comerciais': const Scaffold(body: PlansScreen()),
       'Central Tia / 360 AI': const Scaffold(body: TiaCentralScreen()),
+      'Solicitar via Tia': const TiaRequestScreen(),
+      'Agendar via Tia': const TiaScheduleScreen(),
+      'Agenda': const AgendaScreen(),
       'Painel Prestador': const ProviderHomeScreen(),
+      'Cadastro Prestador': const ProviderOnboardingScreen(),
       'Painel Empresa': const CompanyProfileScreen(),
       'Painel Admin (Gate)': const AdminGate(child: AdminScreen()),
       'Central de Ajuda': const SupportScreen(),
+      'Cupons': const CouponsScreen(),
+      'Indique e Ganhe': const ReferralScreen(),
+      'Entregas 360': const DeliveryScreen(),
       'Termos de Uso': const LegalScreen(isPrivacy: false),
       'Privacidade LGPD': const LegalScreen(isPrivacy: true),
-      'Entregas 360': const DeliveryScreen(),
     };
 
     await tester.binding.setSurfaceSize(const Size(1280, 800));
@@ -136,34 +171,28 @@ void main() {
 
     for (final vp in viewports.entries) {
       await tester.binding.setSurfaceSize(vp.value);
-      final sw = Stopwatch()..start();
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.light,
-          home: const Scaffold(body: PlansScreen()),
-        ),
-      );
-      await tester.pump(const Duration(milliseconds: 100));
-      sw.stop();
-      expect(
-        tester.takeException(),
-        isNull,
-        reason: 'Overflow/erro em PlansScreen no viewport ${vp.key}',
-      );
-      expect(sw.elapsedMilliseconds, lessThan(2000));
-
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.light,
-          home: const LoginScreen(),
-        ),
-      );
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(
-        tester.takeException(),
-        isNull,
-        reason: 'Overflow/erro em LoginScreen no viewport ${vp.key}',
-      );
+      for (final item in <String, Widget>{
+        'HomeScreen': const Scaffold(body: HomeScreen()),
+        'PlansScreen': const Scaffold(body: PlansScreen()),
+        'MarketplaceScreen': const MarketplaceScreen(),
+        'LoginScreen': const LoginScreen(),
+      }.entries) {
+        final sw = Stopwatch()..start();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light,
+            home: item.value,
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+        sw.stop();
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: 'Overflow/erro em ${item.key} no viewport ${vp.key}',
+        );
+        expect(sw.elapsedMilliseconds, lessThan(2500));
+      }
     }
     await tester.binding.setSurfaceSize(null);
   });

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -29,10 +30,16 @@ class AuthFailure implements Exception {
 }
 
 class AuthService {
-  static final _a = FirebaseAuth.instance;
-  static User? get current => _a.currentUser;
-  static String? get uid => _a.currentUser?.uid;
-  static bool get isAuth => _a.currentUser != null;
+  static FirebaseAuth get _a => FirebaseAuth.instance;
+  static User? get current {
+    try {
+      return _a.currentUser;
+    } catch (_) {
+      return null;
+    }
+  }
+  static String? get uid => current?.uid;
+  static bool get isAuth => current != null;
 
   static Future<void> verifyPhone({
     required String phone,
@@ -254,8 +261,17 @@ class AuthService {
 }
 
 class FS {
-  static final _db = FirebaseFirestore.instance;
+  static bool get _ready => Firebase.apps.isNotEmpty;
+  static FirebaseFirestore get _db => FirebaseFirestore.instance;
   static String? get _uid => AuthService.uid;
+  static Stream<T> _safeStream<T>(Stream<T> Function() build, T fallback) {
+    if (!_ready) return Stream<T>.value(fallback);
+    try {
+      return build();
+    } catch (_) {
+      return Stream<T>.value(fallback);
+    }
+  }
 
   static Future<void> saveUser(UserModel u) async {
     final ref = _db.collection(Col.users).doc(u.id);
@@ -293,15 +309,22 @@ class FS {
   }
 
   static Future<UserModel?> getUser([String? id]) async {
-    final d = await _db.collection(Col.users).doc(id ?? _uid).get();
+    if (!_ready) return null;
+    final target = id ?? _uid;
+    if (target == null || target.isEmpty) return null;
+    final d = await _db.collection(Col.users).doc(target).get();
     return d.exists ? UserModel.fromMap(d.id, d.data()!) : null;
   }
 
-  static Stream<UserModel?> userStream([String? id]) => _db
-      .collection(Col.users)
-      .doc(id ?? _uid)
-      .snapshots()
-      .map((s) => s.exists ? UserModel.fromMap(s.id, s.data()!) : null);
+  static Stream<UserModel?> userStream([String? id]) => _safeStream(() {
+        final target = id ?? _uid;
+        if (target == null || target.isEmpty) return Stream<UserModel?>.value(null);
+        return _db
+            .collection(Col.users)
+            .doc(target)
+            .snapshots()
+            .map((s) => s.exists ? UserModel.fromMap(s.id, s.data()!) : null);
+      }, null);
 
   static Future<void> updateUser(Map<String, dynamic> data) async {
     if (_uid == null) return;
@@ -435,43 +458,50 @@ class FS {
   }
 
   static Stream<List<ProviderModel>> providersStream(
-      {String? category, int limit = 20}) {
-    Query q = _db
-        .collection(Col.providers)
-        .where('active', isEqualTo: true)
-        .where('verified', isEqualTo: true)
-        .orderBy('rating', descending: true)
-        .limit(limit);
-    if (category != null) q = q.where('categories', arrayContains: category);
-    return q.snapshots().map((s) => s.docs
-        .map((d) =>
-            ProviderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
-        .toList());
-  }
+      {String? category, int limit = 20}) =>
+      _safeStream(() {
+        Query q = _db
+            .collection(Col.providers)
+            .where('active', isEqualTo: true)
+            .where('verified', isEqualTo: true)
+            .orderBy('rating', descending: true)
+            .limit(limit);
+        if (category != null) q = q.where('categories', arrayContains: category);
+        return q.snapshots().map((s) => s.docs
+            .map((d) =>
+                ProviderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
+            .toList());
+      }, const <ProviderModel>[]);
 
   static Stream<ProviderModel?> providerStream(String id) {
     if (id.isEmpty) return Stream.value(null);
-    return _db.collection(Col.providers).doc(id).snapshots().map((d) {
-      final data = d.data();
-      if (!d.exists || data == null) return null;
-      return ProviderModel.fromMap(d.id, data);
-    });
+    return _safeStream(
+      () => _db.collection(Col.providers).doc(id).snapshots().map((d) {
+        final data = d.data();
+        if (!d.exists || data == null) return null;
+        return ProviderModel.fromMap(d.id, data);
+      }),
+      null,
+    );
   }
 
   static Stream<List<ReviewModel>> reviewsForProvider(String providerId) {
     if (providerId.isEmpty) return Stream.value(const []);
-    return _db
-        .collection(Col.reviews)
-        .where('providerId', isEqualTo: providerId)
-        .limit(30)
-        .snapshots()
-        .map((s) {
-      final list = s.docs
-          .map((d) => ReviewModel.fromMap(d.id, d.data()))
-          .toList();
-      list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-      return list;
-    });
+    return _safeStream(
+      () => _db
+          .collection(Col.reviews)
+          .where('providerId', isEqualTo: providerId)
+          .limit(30)
+          .snapshots()
+          .map((s) {
+        final list = s.docs
+            .map((d) => ReviewModel.fromMap(d.id, d.data()))
+            .toList();
+        list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+        return list;
+      }),
+      const <ReviewModel>[],
+    );
   }
 
   // Cria o perfil de prestador (coleção providers) vinculado ao usuário
@@ -633,28 +663,32 @@ class FS {
     }
   }
 
-  static Stream<List<OrderModel>> myOrdersStream() => _db
-      .collection(Col.orders)
-      .where('clientId', isEqualTo: _uid)
-      .orderBy('createdAt', descending: true)
-      .snapshots()
-      .map((s) =>
-          s.docs.map((d) => OrderModel.fromMap(d.id, d.data())).toList());
+  static Stream<List<OrderModel>> myOrdersStream() => _safeStream(() {
+        final uid = _uid;
+        if (uid == null) return Stream.value(const <OrderModel>[]);
+        return _db
+            .collection(Col.orders)
+            .where('clientId', isEqualTo: uid)
+            .orderBy('createdAt', descending: true)
+            .snapshots()
+            .map((s) =>
+                s.docs.map((d) => OrderModel.fromMap(d.id, d.data())).toList());
+      }, const <OrderModel>[]);
 
   // ── Pedidos do lado do Prestador (Vol.3: Perfil do Profissional) ─
   // Pedidos endereçados diretamente a este prestador (providerId == uid).
   /// Perfil de prestador do usuário logado (null se não for prestador).
-  static Stream<ProviderModel?> myProviderStream() {
-    if (_uid == null) return Stream.value(null);
-    return _db
-        .collection(Col.providers)
-        .where('userId', isEqualTo: _uid)
-        .limit(1)
-        .snapshots()
-        .map((s) => s.docs.isEmpty
-            ? null
-            : ProviderModel.fromMap(s.docs.first.id, s.docs.first.data()));
-  }
+  static Stream<ProviderModel?> myProviderStream() => _safeStream(() {
+        if (_uid == null) return Stream.value(null);
+        return _db
+            .collection(Col.providers)
+            .where('userId', isEqualTo: _uid)
+            .limit(1)
+            .snapshots()
+            .map((s) => s.docs.isEmpty
+                ? null
+                : ProviderModel.fromMap(s.docs.first.id, s.docs.first.data()));
+      }, null);
 
   /// Liga/desliga o prestador. Offline (active=false) sai da busca
   /// imediatamente, pois providersStream filtra por active == true.
@@ -662,18 +696,22 @@ class FS {
       _db.collection(Col.providers).doc(providerId).update({'active': online});
 
   static Stream<List<OrderModel>> providerOrdersStream(
-      {List<OrderStatus>? statuses}) {
-    Query q = _db
-        .collection(Col.orders)
-        .where('providerId', isEqualTo: _uid)
-        .orderBy('createdAt', descending: true);
-    if (statuses != null && statuses.isNotEmpty) {
-      q = q.where('status', whereIn: statuses.map((s) => s.name).toList());
-    }
-    return q.snapshots().map((s) => s.docs
-        .map((d) => OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
-        .toList());
-  }
+      {List<OrderStatus>? statuses}) =>
+      _safeStream(() {
+        final uid = _uid;
+        if (uid == null) return Stream.value(const <OrderModel>[]);
+        Query q = _db
+            .collection(Col.orders)
+            .where('providerId', isEqualTo: uid)
+            .orderBy('createdAt', descending: true);
+        if (statuses != null && statuses.isNotEmpty) {
+          q = q.where('status', whereIn: statuses.map((s) => s.name).toList());
+        }
+        return q.snapshots().map((s) => s.docs
+            .map((d) =>
+                OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
+            .toList());
+      }, const <OrderModel>[]);
 
   static Future<void> acceptOrder(String orderId, {double? price}) async {
     await _transition(orderId, 'accept', extra: {
@@ -828,20 +866,29 @@ class FS {
     await batch.commit();
   }
 
-  static Stream<WalletModel?> walletStream() => _db
-      .collection(Col.wallets)
-      .doc(_uid)
-      .snapshots()
-      .map((s) => s.exists ? WalletModel.fromMap(s.data()!) : null);
+  static Stream<WalletModel?> walletStream() => _safeStream(() {
+        final uid = _uid;
+        if (uid == null) return Stream<WalletModel?>.value(null);
+        return _db
+            .collection(Col.wallets)
+            .doc(uid)
+            .snapshots()
+            .map((s) => s.exists ? WalletModel.fromMap(s.data()!) : null);
+      }, null);
 
-  static Stream<List<TransactionModel>> txStream() => _db
-      .collection(Col.transactions)
-      .where('userId', isEqualTo: _uid)
-      .orderBy('createdAt', descending: true)
-      .limit(30)
-      .snapshots()
-      .map((s) =>
-          s.docs.map((d) => TransactionModel.fromMap(d.id, d.data())).toList());
+  static Stream<List<TransactionModel>> txStream() => _safeStream(() {
+        final uid = _uid;
+        if (uid == null) return Stream.value(const <TransactionModel>[]);
+        return _db
+            .collection(Col.transactions)
+            .where('userId', isEqualTo: uid)
+            .orderBy('createdAt', descending: true)
+            .limit(30)
+            .snapshots()
+            .map((s) => s.docs
+                .map((d) => TransactionModel.fromMap(d.id, d.data()))
+                .toList());
+      }, const <TransactionModel>[]);
 
   static Future<bool> credit(double amount, String desc, String icon) async {
     // Crédito livre pelo client foi removido (fraude). Use recarga PIX
@@ -952,14 +999,18 @@ class FS {
     }
   }
 
-  static Stream<List<NotifModel>> notifStream() => _db
-      .collection(Col.notifications)
-      .where('userId', isEqualTo: _uid)
-      .orderBy('createdAt', descending: true)
-      .limit(50)
-      .snapshots()
-      .map((s) =>
-          s.docs.map((d) => NotifModel.fromMap(d.id, d.data())).toList());
+  static Stream<List<NotifModel>> notifStream() => _safeStream(() {
+        final uid = _uid;
+        if (uid == null) return Stream.value(const <NotifModel>[]);
+        return _db
+            .collection(Col.notifications)
+            .where('userId', isEqualTo: uid)
+            .orderBy('createdAt', descending: true)
+            .limit(50)
+            .snapshots()
+            .map((s) =>
+                s.docs.map((d) => NotifModel.fromMap(d.id, d.data())).toList());
+      }, const <NotifModel>[]);
 
   static Future<void> markNotifRead(String id) =>
       _db.collection(Col.notifications).doc(id).update({'read': true});
@@ -1106,20 +1157,27 @@ class FS {
     return CompanyModel.fromMap(q.docs.first.id, q.docs.first.data());
   }
 
-  static Stream<CompanyModel?> companyByOwnerStream(String ownerId) => _db
-      .collection(Col.companies)
-      .where('ownerId', isEqualTo: ownerId)
-      .limit(1)
-      .snapshots()
-      .map((q) => q.docs.isEmpty
-          ? null
-          : CompanyModel.fromMap(q.docs.first.id, q.docs.first.data()));
+  static Stream<CompanyModel?> companyByOwnerStream(String ownerId) =>
+      _safeStream(
+        () => _db
+            .collection(Col.companies)
+            .where('ownerId', isEqualTo: ownerId)
+            .limit(1)
+            .snapshots()
+            .map((q) => q.docs.isEmpty
+                ? null
+                : CompanyModel.fromMap(q.docs.first.id, q.docs.first.data())),
+        null,
+      );
 
-  static Stream<CompanyModel?> companyStream(String id) => _db
-      .collection(Col.companies)
-      .doc(id)
-      .snapshots()
-      .map((s) => s.exists ? CompanyModel.fromMap(s.id, s.data()!) : null);
+  static Stream<CompanyModel?> companyStream(String id) => _safeStream(
+        () => _db
+            .collection(Col.companies)
+            .doc(id)
+            .snapshots()
+            .map((s) => s.exists ? CompanyModel.fromMap(s.id, s.data()!) : null),
+        null,
+      );
 
   static Stream<QuerySnapshot> adminCompaniesStream({int limit = 100}) => _db
       .collection(Col.companies)
@@ -1154,11 +1212,14 @@ class FS {
     );
   }
 
-  static Stream<Map<String, dynamic>> featureFlagsStream() => _db
-      .collection('config')
-      .doc('featureFlags')
-      .snapshots()
-      .map((d) => d.data() ?? const <String, dynamic>{});
+  static Stream<Map<String, dynamic>> featureFlagsStream() => _safeStream(
+        () => _db
+            .collection('config')
+            .doc('featureFlags')
+            .snapshots()
+            .map((d) => d.data() ?? const <String, dynamic>{}),
+        const <String, dynamic>{},
+      );
 
   static Future<Map<String, dynamic>> updateFeatureFlags(
       Map<String, bool> flags) {
@@ -1313,16 +1374,18 @@ class FS {
 
   /// Anúncios ativos, opcionalmente filtrados por tipo e categoria.
   static Stream<List<RentalModel>> rentalsStream(
-      {RentalKind? kind, String? category}) {
-    Query<Map<String, dynamic>> q =
-        _db.collection(Col.rentals).where('active', isEqualTo: true);
-    if (kind != null)
-      q = q.where('kind',
-          isEqualTo: kind == RentalKind.machine ? 'machine' : 'vehicle');
-    if (category != null) q = q.where('category', isEqualTo: category);
-    return q.snapshots().map(
-        (s) => s.docs.map((d) => RentalModel.fromMap(d.id, d.data())).toList());
-  }
+      {RentalKind? kind, String? category}) =>
+      _safeStream(() {
+        Query<Map<String, dynamic>> q =
+            _db.collection(Col.rentals).where('active', isEqualTo: true);
+        if (kind != null) {
+          q = q.where('kind',
+              isEqualTo: kind == RentalKind.machine ? 'machine' : 'vehicle');
+        }
+        if (category != null) q = q.where('category', isEqualTo: category);
+        return q.snapshots().map((s) =>
+            s.docs.map((d) => RentalModel.fromMap(d.id, d.data())).toList());
+      }, const <RentalModel>[]);
 
   /// Anúncios do próprio usuário (para gerenciar).
   static Stream<List<RentalModel>> myRentalsStream() {
@@ -1406,13 +1469,14 @@ class FS {
     }
   }
 
-  static Stream<List<StoreModel>> storesStream({String? category}) {
-    Query<Map<String, dynamic>> q =
-        _db.collection(Col.stores).where('active', isEqualTo: true);
-    if (category != null) q = q.where('categories', arrayContains: category);
-    return q.snapshots().map(
-        (s) => s.docs.map((d) => StoreModel.fromMap(d.id, d.data())).toList());
-  }
+  static Stream<List<StoreModel>> storesStream({String? category}) =>
+      _safeStream(() {
+        Query<Map<String, dynamic>> q =
+            _db.collection(Col.stores).where('active', isEqualTo: true);
+        if (category != null) q = q.where('categories', arrayContains: category);
+        return q.snapshots().map((s) =>
+            s.docs.map((d) => StoreModel.fromMap(d.id, d.data())).toList());
+      }, const <StoreModel>[]);
 
   static Future<String?> saveProduct(ProductModel p, {int? expectedStock}) async {
     if (_uid == null) throw StateError('Login obrigatório');
@@ -1432,14 +1496,15 @@ class FS {
   }
 
   static Stream<List<ProductModel>> productsStream(
-      {String? storeId, String? category}) {
-    Query<Map<String, dynamic>> q =
-        _db.collection(Col.products).where('active', isEqualTo: true);
-    if (storeId != null) q = q.where('storeId', isEqualTo: storeId);
-    if (category != null) q = q.where('category', isEqualTo: category);
-    return q.snapshots().map((s) =>
-        s.docs.map((d) => ProductModel.fromMap(d.id, d.data())).toList());
-  }
+      {String? storeId, String? category}) =>
+      _safeStream(() {
+        Query<Map<String, dynamic>> q =
+            _db.collection(Col.products).where('active', isEqualTo: true);
+        if (storeId != null) q = q.where('storeId', isEqualTo: storeId);
+        if (category != null) q = q.where('category', isEqualTo: category);
+        return q.snapshots().map((s) =>
+            s.docs.map((d) => ProductModel.fromMap(d.id, d.data())).toList());
+      }, const <ProductModel>[]);
 
   static Stream<List<BranchModel>> branchesStream(String companyId) => _db
       .collection(Col.branches)
@@ -1650,13 +1715,16 @@ class FS {
 
   static Future<void> deleteBanner(String id) =>
       _db.collection(Col.banners).doc(id).delete();
-  static Stream<List<BannerModel>> bannersStream() => _db
-      .collection(Col.banners)
-      .where('active', isEqualTo: true)
-      .orderBy('order')
-      .snapshots()
-      .map((s) =>
-          s.docs.map((d) => BannerModel.fromMap(d.id, d.data())).toList());
+  static Stream<List<BannerModel>> bannersStream() => _safeStream(
+        () => _db
+            .collection(Col.banners)
+            .where('active', isEqualTo: true)
+            .orderBy('order')
+            .snapshots()
+            .map((s) =>
+                s.docs.map((d) => BannerModel.fromMap(d.id, d.data())).toList()),
+        const <BannerModel>[],
+      );
   static Stream<QuerySnapshot> adminBannersStream() =>
       _db.collection(Col.banners).orderBy('order').snapshots();
 
@@ -1865,16 +1933,20 @@ class FS {
   }
 
   // ── Histórico de pedidos do cliente (Vol.3: Perfil do Cliente) ──
-  static Stream<List<OrderModel>> orderHistoryStream({OrderStatus? status}) {
-    Query q = _db
-        .collection(Col.orders)
-        .where('clientId', isEqualTo: _uid)
-        .orderBy('createdAt', descending: true);
-    if (status != null) q = q.where('status', isEqualTo: status.name);
-    return q.snapshots().map((s) => s.docs
-        .map((d) => OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
-        .toList());
-  }
+  static Stream<List<OrderModel>> orderHistoryStream({OrderStatus? status}) =>
+      _safeStream(() {
+        final uid = _uid;
+        if (uid == null) return Stream.value(const <OrderModel>[]);
+        Query q = _db
+            .collection(Col.orders)
+            .where('clientId', isEqualTo: uid)
+            .orderBy('createdAt', descending: true);
+        if (status != null) q = q.where('status', isEqualTo: status.name);
+        return q.snapshots().map((s) => s.docs
+            .map((d) =>
+                OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
+            .toList());
+      }, const <OrderModel>[]);
 
   // Cashback = 2% — taxa aplicada na Cloud Function walletOp.
   static Future<void> grantCashback(String orderId) async {
@@ -1945,28 +2017,29 @@ class FS {
   static Stream<List<ResolveRequest>> resolveOpportunitiesStream({
     String? category,
     String? city,
-  }) {
-    Query<Map<String, dynamic>> q = _db
-        .collection(Col.resolveRequests)
-        .where('status', isEqualTo: 'open')
-        .orderBy('createdAt', descending: true)
-        .limit(40);
-    if (category != null) {
-      q = q.where('category', isEqualTo: category);
-    }
-    return q.snapshots().map((s) {
-      var list = s.docs
-          .map((d) => ResolveRequest.fromMap(d.id, d.data()))
-          .toList();
-      if (city != null && city.isNotEmpty) {
-        final c = city.toLowerCase();
-        list = list
-            .where((r) => r.city.toLowerCase().contains(c))
-            .toList();
-      }
-      return list;
-    });
-  }
+  }) =>
+      _safeStream(() {
+        Query<Map<String, dynamic>> q = _db
+            .collection(Col.resolveRequests)
+            .where('status', isEqualTo: 'open')
+            .orderBy('createdAt', descending: true)
+            .limit(40);
+        if (category != null) {
+          q = q.where('category', isEqualTo: category);
+        }
+        return q.snapshots().map((s) {
+          var list = s.docs
+              .map((d) => ResolveRequest.fromMap(d.id, d.data()))
+              .toList();
+          if (city != null && city.isNotEmpty) {
+            final c = city.toLowerCase();
+            list = list
+                .where((r) => r.city.toLowerCase().contains(c))
+                .toList();
+          }
+          return list;
+        });
+      }, const <ResolveRequest>[]);
 
   static Future<String> submitResolveProposal({
     required String requestId,

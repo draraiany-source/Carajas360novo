@@ -153,7 +153,7 @@ class _TiaRequestScreenState extends State<TiaRequestScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return ColoredBox(
+    return Material(
       color: AppColors.background,
       child: LayoutBuilder(builder: (context, c) {
         final wide = c.maxWidth >= 980;

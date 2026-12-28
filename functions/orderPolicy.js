@@ -63,6 +63,17 @@ function completeBlockReason(currentStatus, paymentStatus) {
   return null;
 }
 
+const MIN_COMMISSION_RATE = 0.01;
+const MAX_COMMISSION_RATE = 0.30;
+
+function resolveCommissionRate(raw) {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < MIN_COMMISSION_RATE || n > MAX_COMMISSION_RATE) {
+    return COMMISSION_RATE;
+  }
+  return Math.round(n * 10000) / 10000;
+}
+
 function canPayout({
   status,
   paymentStatus,
@@ -73,6 +84,7 @@ function canPayout({
   paymentOrderId,
   gatewayStatus,
   paidAmount,
+  commissionRate,
 }) {
   if (payoutProcessed) return { ok: false, reason: 'already_processed' };
   if (status !== 'completed') return { ok: false, reason: 'order_not_completed' };
@@ -87,17 +99,21 @@ function canPayout({
   if (paidAmount == null || !Number.isFinite(Number(paidAmount)) || Math.abs(Number(paidAmount) - gross) > 0.009) {
     return { ok: false, reason: 'amount_mismatch' };
   }
-  const commission = round2(gross * COMMISSION_RATE);
+  const effectiveRate = resolveCommissionRate(commissionRate);
+  const commission = round2(gross * effectiveRate);
   const providerAmount = round2(gross - commission);
-  return { ok: true, gross, commission, providerAmount };
+  return { ok: true, gross, commissionRate: effectiveRate, commission, providerAmount };
 }
 
 module.exports = {
   COMMISSION_RATE,
+  MIN_COMMISSION_RATE,
+  MAX_COMMISSION_RATE,
   SENSITIVE_FIELDS,
   TRANSITIONS,
   ACTIONS,
   round2,
+  resolveCommissionRate,
   isAllowedTransition,
   targetStatus,
   actorMayPerform,

@@ -18,11 +18,12 @@ STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
 PKG_ROOT="$STAGE/carajas360-homolog-contabo"
-mkdir -p "$PKG_ROOT/deploy" "$PKG_ROOT/build/web" "$PKG_ROOT/firebase"
+mkdir -p "$PKG_ROOT/deploy" "$PKG_ROOT/build/web" "$PKG_ROOT/firebase" "$PKG_ROOT/source"
 
 cp -a "$ROOT/build/web/." "$PKG_ROOT/build/web/"
 cp -a "$ROOT/deploy/." "$PKG_ROOT/deploy/"
 cp "$ROOT/firestore.rules" "$ROOT/firestore.indexes.json" "$ROOT/storage.rules" "$ROOT/firebase.json" "$PKG_ROOT/firebase/"
+git -C "$ROOT" archive --format=tar.gz --prefix=carajas360-source/ HEAD > "$PKG_ROOT/source/carajas360-source.tar.gz"
 
 # Manifesto de integridade por arquivo
 (

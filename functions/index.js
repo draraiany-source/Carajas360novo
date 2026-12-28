@@ -264,6 +264,11 @@ exports.transitionOrder = functions.region(REGION).https.onCall(async (data, con
       updates.cancelReason = action === 'decline'
         ? 'Recusado pelo profissional'
         : (data?.reason || 'Cancelado');
+      if (paymentStatus === 'paid' && !order.payoutProcessed) {
+        updates.refundRequested = true;
+        updates.refundStatus = 'requested';
+        updates.refundRequestedAt = FieldValue.serverTimestamp();
+      }
     }
     if (action === 'complete') {
       const block = policy.completeBlockReason(from, paymentStatus);
@@ -286,6 +291,8 @@ exports.transitionOrder = functions.region(REGION).https.onCall(async (data, con
         if (!paySnap.exists) {
           throw httpsError('failed-precondition', 'Pagamento não confirmado');
         }
+        const cfgSnap = await tx.get(db.collection('config').doc('platform'));
+        const commissionRate = cfgSnap.exists ? cfgSnap.data()?.commissionRate : undefined;
         const pay = paySnap.data();
         if (pay.userId !== order.clientId || pay.purpose !== 'order') throw httpsError('failed-precondition', 'Pagamento de titularidade ou finalidade divergente');
         const decision = policy.canPayout({
@@ -298,6 +305,7 @@ exports.transitionOrder = functions.region(REGION).https.onCall(async (data, con
           paymentOrderId: pay.orderId,
           gatewayStatus: pay.status,
           paidAmount: pay.amount,
+          commissionRate,
         });
         if (!decision.ok) {
           throw httpsError('failed-precondition', 'Repasse recusado: ' + decision.reason);
@@ -306,6 +314,7 @@ exports.transitionOrder = functions.region(REGION).https.onCall(async (data, con
         updates.payoutStatus = 'done';
         updates.payoutAt = FieldValue.serverTimestamp();
         updates.commission = decision.commission;
+        updates.commissionRate = decision.commissionRate;
         updates.platformFee = decision.commission;
         updates.providerAmount = decision.providerAmount;
 
@@ -319,6 +328,7 @@ exports.transitionOrder = functions.region(REGION).https.onCall(async (data, con
           providerId: order.providerId,
           clientId: order.clientId,
           gross: decision.gross,
+          commissionRate: decision.commissionRate,
           fees: decision.commission,
           commission: decision.commission,
           providerAmount: decision.providerAmount,
@@ -381,6 +391,8 @@ exports.processPayout = functions.region(REGION).https.onCall(async (data, conte
     if (!paymentId) throw httpsError('failed-precondition', 'Pagamento não confirmado');
     const paySnap = await tx.get(db.collection('payments').doc(String(paymentId)));
     if (!paySnap.exists) throw httpsError('failed-precondition', 'Pagamento não confirmado');
+    const cfgSnap = await tx.get(db.collection('config').doc('platform'));
+    const commissionRate = cfgSnap.exists ? cfgSnap.data()?.commissionRate : undefined;
     const pay = paySnap.data();
     if (pay.userId !== order.clientId || pay.purpose !== 'order') throw httpsError('failed-precondition', 'Pagamento de titularidade ou finalidade divergente');
     const decision = policy.canPayout({
@@ -393,6 +405,7 @@ exports.processPayout = functions.region(REGION).https.onCall(async (data, conte
       paymentOrderId: pay.orderId,
       gatewayStatus: pay.status,
       paidAmount: pay.amount,
+      commissionRate,
     });
     if (!decision.ok) {
       throw httpsError('failed-precondition', 'Repasse recusado: ' + decision.reason);
@@ -406,6 +419,7 @@ exports.processPayout = functions.region(REGION).https.onCall(async (data, conte
       payoutStatus: 'done',
       payoutAt: FieldValue.serverTimestamp(),
       commission: decision.commission,
+      commissionRate: decision.commissionRate,
       platformFee: decision.commission,
       providerAmount: decision.providerAmount,
     });
@@ -981,3 +995,26 @@ exports.central360AiDispatch = functions.region(REGION).https.onCall(async (data
   });
 });
 
+// Reconciliação de estornos em ambiente simulado (emulador local demo, sem cobrança real).
+const { createRefundService, RefundError } = require('./payments/refund');
+exports.reconcileSimulatedRefund = functions.region(REGION).https.onCall(async (data, context) => {
+  const auth = requireAuth(context);
+  await enforceRateLimit(auth.uid, 'refundSim', 20, 60 * 60 * 1000);
+  const adminFlag = await isAdmin(auth);
+  const svc = createRefundService({
+    db: withTransaction(db, tiaDb()),
+    env: process.env,
+    now: () => FieldValue.serverTimestamp(),
+  });
+  try {
+    return await svc.reconcileSimulatedRefund({
+      orderId: data?.orderId,
+      actorUid: auth.uid,
+      isAdmin: adminFlag,
+      reason: data?.reason || '',
+    });
+  } catch (e) {
+    if (e instanceof RefundError) throw httpsError(e.code, e.message);
+    throw e;
+  }
+});

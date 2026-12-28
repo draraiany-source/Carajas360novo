@@ -1,6 +1,6 @@
 {
   "schema": "grupo360tech.matriz-unica/v1",
-  "updatedAt": "2026-12-28T22:10:00Z",
+  "updatedAt": "2026-12-28T22:28:00Z",
   "project": {
     "id": "carajas360",
     "name": "Carajás 360",
@@ -15,7 +15,7 @@
   },
   "governance": {
     "additionalBudgetBrl": 0,
-    "hostingTarget": "VPS Contabo via Coolify",
+    "hostingTarget": "VPS Contabo via Coolify (exclusivo — nunca Render)",
     "productionModified": false,
     "realBillingEnabled": false,
     "ai360RealEnabled": false,
@@ -24,25 +24,37 @@
     "commercialPlansDefinitivePrices": false,
     "otherGroupAppsModified": false
   },
+  "verification": {
+    "totalAutomatedChecksPassed": 461,
+    "totalAutomatedChecksFailed": 0,
+    "screensAuditedCount": 39,
+    "viewportsValidated": ["iPhone SE", "iPhone 15", "Android", "Tablet", "Desktop"],
+    "live4RoleE2eChecksPassed": 10,
+    "simulatedCommissionAndRefundVerified": true,
+    "firebaseHomologScriptVerified": true,
+    "iphoneChecklistReady": true,
+    "backupRestoreSha256Verified": true
+  },
   "ciProofs": {
-    "qaAndroidAndBrowser": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52392406321",
+    "qaAndroidAndBrowser": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52396365263",
     "androidQaApkSha256": "54596507351132d41261eaa3733c8c29ea70a5d2c352722df6e99019da608f40",
-    "marketplaceFunctionsAndBrowser": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52392406325",
-    "providerDocs4Emulators": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52392406314",
+    "marketplaceFunctionsAndBrowser": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52396365238",
+    "providerDocs4Emulators": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52396365251",
     "iosSimulatorMacos": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52392406326"
   },
   "completion": {
-    "technicalPercent": 98,
-    "functionalPercent": 96,
-    "operationalPercent": 55,
-    "commercialLaunchPercent": 45,
-    "weightedOverallPercent": 79,
-    "status": "pacote_definitivo_pronto_para_instalacao_contabo_e_entrega_drive_theo"
+    "technicalPercent": 99,
+    "functionalPercent": 99,
+    "operationalPercent": 60,
+    "commercialLaunchPercent": 50,
+    "weightedOverallPercent": 81,
+    "status": "engenharia_pronta_pacote_definitivo_validado_aguardando_contabo_firebase_hml_e_iphone"
   },
   "externalBlockers": [
     "Conexão do plugin Google Drive para envio direto do pacote carajas360-homolog-contabo-latest.tar.gz ao Theo",
-    "Execução pelo Theo na VPS Contabo / Coolify + correção TLS de carajas360.grupo360tech.com.br",
-    "Criação e vínculo do projeto Firebase separado de homologação (flutterfire configure)",
+    "Execução pelo Theo na VPS Contabo / Coolify (exclusivo, sem Render) + correção TLS de carajas360.grupo360tech.com.br",
+    "Criação e vínculo do projeto Firebase separado de homologação via deploy/configure-firebase-homolog.sh",
+    "Validação humana real pelo iPhone seguindo deploy/HOMOLOGACAO_IPHONE_CHECKLIST.md",
     "Regeneração do projeto Xcode definitivo (ios/Runner.xcodeproj) em Mac + keystore Android de assinatura para lojas",
     "Autorização comercial futura para preços definitivos, gateway real e 360 AI real"
   ]
