@@ -472,7 +472,7 @@ class _DelivState extends State<DeliveryScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('EntregaConecta',
+                        Text('Entregas 360',
                           style: TextStyle(color: Colors.white,
                             fontWeight: FontWeight.w900, fontSize: 22)),
                         Text('Disponibilidade de entregas',

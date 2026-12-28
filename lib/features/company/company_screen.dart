@@ -5,6 +5,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/constants/app_constants.dart';
 import '../../shared/models/models.dart';
 import '../../shared/services/firebase_service.dart';
+import '../../shared/widgets/c360_nav.dart';
 import '../../shared/widgets/widgets.dart';
 import '../catalog/profession_picker.dart';
 import '../profile/plans_screen.dart';
@@ -20,7 +21,7 @@ class CompanyProfileScreen extends StatefulWidget {
 }
 
 class _CompanyProfileState extends State<CompanyProfileScreen> {
-  final String _ownerId = AuthService.uid ?? '';
+  String get _ownerId => c360Uid() ?? '';
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -31,7 +32,7 @@ class _CompanyProfileState extends State<CompanyProfileScreen> {
                 title: 'Não autenticado',
                 subtitle: 'Faça login para gerenciar sua empresa')
             : StreamBuilder<CompanyModel?>(
-                stream: FS.companyByOwnerStream(_ownerId),
+                stream: c360Stream(() => FS.companyByOwnerStream(_ownerId)),
                 builder: (_, snap) {
                   if (snap.connectionState == ConnectionState.waiting)
                     return const Center(child: CircularProgressIndicator());

@@ -124,3 +124,4 @@ $RECYCLE.BIN/
 *.bak
 .cache/
 __pycache__/
+dist/

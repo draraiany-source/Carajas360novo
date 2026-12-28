@@ -1,6 +1,6 @@
 {
   "schema": "grupo360tech.matriz-unica/v1",
-  "updatedAt": "2026-12-28T21:45:00Z",
+  "updatedAt": "2026-12-28T22:10:00Z",
   "project": {
     "id": "carajas360",
     "name": "Carajás 360",
@@ -24,16 +24,26 @@
     "commercialPlansDefinitivePrices": false,
     "otherGroupAppsModified": false
   },
+  "ciProofs": {
+    "qaAndroidAndBrowser": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52392406321",
+    "androidQaApkSha256": "54596507351132d41261eaa3733c8c29ea70a5d2c352722df6e99019da608f40",
+    "marketplaceFunctionsAndBrowser": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52392406325",
+    "providerDocs4Emulators": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52392406314",
+    "iosSimulatorMacos": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52392406326"
+  },
   "completion": {
-    "technicalReadinessPercent": 96,
-    "operationalReleasePercent": 45,
-    "weightedOverallPercent": 78,
-    "status": "pronto_para_homologacao_privada_aguardando_credenciais_infra"
+    "technicalPercent": 98,
+    "functionalPercent": 96,
+    "operationalPercent": 55,
+    "commercialLaunchPercent": 45,
+    "weightedOverallPercent": 79,
+    "status": "pacote_definitivo_pronto_para_instalacao_contabo_e_entrega_drive_theo"
   },
   "externalBlockers": [
-    "Acesso SSH/Coolify e DNS na VPS Contabo para corrigir TLS e publicar hml.carajas360.grupo360tech.com.br (coordenação com Theo)",
-    "Projeto Firebase separado de homologação e execução de flutterfire configure fora do Git",
-    "Regeneração do projeto Xcode definitivo (ios/Runner.xcodeproj) em Mac + keystore Android de assinatura para lojas"
-  ],
-  "nextMilestone": "Subir container Coolify de homologação privada + validar PWA no iPhone da diretoria"
+    "Conexão do plugin Google Drive para envio direto do pacote carajas360-homolog-contabo-latest.tar.gz ao Theo",
+    "Execução pelo Theo na VPS Contabo / Coolify + correção TLS de carajas360.grupo360tech.com.br",
+    "Criação e vínculo do projeto Firebase separado de homologação (flutterfire configure)",
+    "Regeneração do projeto Xcode definitivo (ios/Runner.xcodeproj) em Mac + keystore Android de assinatura para lojas",
+    "Autorização comercial futura para preços definitivos, gateway real e 360 AI real"
+  ]
 }

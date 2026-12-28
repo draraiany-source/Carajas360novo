@@ -529,7 +529,7 @@ class _HeroSlide extends StatelessWidget {
       child: Stack(children: [
         const Positioned.fill(child: CustomPaint(painter: C360LandscapePainter())),
         Padding(
-          padding: EdgeInsets.fromLTRB(18, compact ? 12 : 16, compact ? 78 : 120, compact ? 84 : 56),
+          padding: EdgeInsets.fromLTRB(18, compact ? 10 : 14, compact ? 78 : 120, compact ? 76 : 50),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -553,18 +553,20 @@ class _HeroSlide extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                       color: Colors.white,
-                      fontSize: compact ? 18 : 26,
+                      fontSize: compact ? 18 : 25,
                       fontWeight: FontWeight.w800,
                       height: 1.12,
                       letterSpacing: -0.4)),
               const SizedBox(height: 4),
-              Text(subtitle,
-                  maxLines: compact ? 1 : 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.9),
-                      fontSize: compact ? 12 : 14,
-                      height: 1.25)),
+              Flexible(
+                child: Text(subtitle,
+                    maxLines: compact ? 1 : 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.9),
+                        fontSize: compact ? 12 : 14,
+                        height: 1.25)),
+              ),
             ],
           ),
         ),

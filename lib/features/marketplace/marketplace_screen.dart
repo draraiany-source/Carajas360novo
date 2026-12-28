@@ -330,7 +330,7 @@ class _MarketState extends State<MarketplaceScreen> {
                         const Expanded(child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('🛒 MercadoConecta',
+                            Text('🛒 Marketplace 360',
                               style: TextStyle(color: Colors.white,
                                 fontWeight: FontWeight.w900, fontSize: 22)),
                             Text('Catálogo e reservas de produtos',

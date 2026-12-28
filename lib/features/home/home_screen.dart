@@ -244,13 +244,13 @@ class _ServicesHubState extends State<ServicesHubScreen> {
               Expanded(
                   child: _banner(
                       '🏥',
-                      'SaúdeConecta',
+                      'Saúde 360',
                       'Médico · Psicólogo · Fisio',
                       AppGradients.health,
                       Routes.health)),
               const SizedBox(width: 10),
               Expanded(
-                  child: _banner('📦', 'EntregaConecta', 'GPS em tempo real',
+                  child: _banner('📦', 'Entregas 360', 'Acompanhamento regional',
                       AppGradients.delivery, Routes.delivery)),
             ]),
           )),

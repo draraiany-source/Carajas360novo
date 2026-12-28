@@ -29,7 +29,7 @@ class AdminGate extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!AuthService.isAuth) {
+    if (!sessionActive()) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (context.mounted) {
           Navigator.pushReplacementNamed(context, Routes.login);
@@ -92,7 +92,7 @@ class RequireAuth extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (AuthService.isAuth) return child;
+    if (sessionActive()) return child;
     return Scaffold(
       appBar: AppBar(title: Text(title)),
       body: Center(
