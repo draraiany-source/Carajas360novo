@@ -950,3 +950,27 @@ exports.checkPaymentHttp = functions.https.onRequest(gone);
 exports.processCardPaymentHttp = functions.https.onRequest(gone);
 exports.aiAssistantHttp = functions.https.onRequest(gone);
 
+// Integração modular futura com a 360 AI | Grupo 360 Tech (desativada por padrão).
+const central360Ai = require('./ai/central360');
+exports.central360AiStatus = functions.region(REGION).https.onCall(async (_data, context) => {
+  requireAuth(context);
+  const flagsSnap = await db.collection('config').doc('featureFlags').get();
+  return central360Ai.describeStatus({
+    env: process.env,
+    featureFlags: flagsSnap.exists ? flagsSnap.data() : {},
+  });
+});
+
+exports.central360AiDispatch = functions.region(REGION).https.onCall(async (data, context) => {
+  const auth = requireAuth(context);
+  await enforceRateLimit(auth.uid, 'central360Ai', 20, 60 * 1000);
+  const flagsSnap = await db.collection('config').doc('featureFlags').get();
+  return central360Ai.dispatchModule({
+    moduleId: data?.moduleId,
+    uid: auth.uid,
+    payload: data?.payload && typeof data.payload === 'object' ? data.payload : {},
+    env: process.env,
+    featureFlags: flagsSnap.exists ? flagsSnap.data() : {},
+  });
+});
+

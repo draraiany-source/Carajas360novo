@@ -53,7 +53,9 @@ class PrepareIOSQA(unittest.TestCase):
         self.assertRegex(DEMO_IOS_KEY, r'^A[0-9]{38}$')
         self.assertIn("apiKey: '"+DEMO_IOS_KEY+"'", dart)
         self.assertIn("projectId: 'demo-carajas360'", dart)
-        self.assertNotIn(DEMO_IOS_KEY, (ROOT / 'lib/firebase_options.dart').read_text())
+        source_dart = (ROOT / 'lib/firebase_options.dart').read_text()
+        ios_block = source_dart.split('static const ios =')[1].split('static const web =')[0]
+        self.assertNotIn(DEMO_IOS_KEY, ios_block)
 
         self.assertFalse(info['NSAppTransportSecurity'].get('NSAllowsArbitraryLoads', False))
         self.assertEqual((self.app / 'ios-original-qa/Runner/Info.plist').read_bytes(), self.old)

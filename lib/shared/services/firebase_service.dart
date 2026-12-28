@@ -566,7 +566,10 @@ class FS {
     });
   }
 
-  static Future<String> createOrder(Map<String, dynamic> data) async {
+  static Future<String> createOrder(
+    Map<String, dynamic> data, {
+    String? clientRequestId,
+  }) async {
     final sanitized = Map<String, dynamic>.from(data);
     for (final k in OrderPolicy.sensitiveFields) {
       if (k != 'providerId' && k != 'price') sanitized.remove(k);
@@ -576,14 +579,33 @@ class FS {
     sanitized.remove('providerAmount');
     sanitized.remove('transactionId');
     sanitized.remove('cashbackGranted');
-    final doc = await _db.collection(Col.orders).add({
+    final cleanKey = clientRequestId
+        ?.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '')
+        .trim();
+    final payload = <String, dynamic>{
       ...sanitized,
       'clientId': _uid,
       'status': 'pending',
       'paymentStatus': 'unpaid',
       'payoutProcessed': false,
-      'createdAt': FieldValue.serverTimestamp()
-    });
+      if (cleanKey != null && cleanKey.isNotEmpty) 'clientRequestId': cleanKey,
+      'createdAt': FieldValue.serverTimestamp(),
+    };
+    if (cleanKey != null && cleanKey.isNotEmpty && _uid != null) {
+      final deterministicId = 'req_${_uid}_$cleanKey';
+      final ref = _db.collection(Col.orders).doc(deterministicId);
+      try {
+        final existing = await ref.get();
+        if (existing.exists && existing.data()?['clientId'] == _uid) {
+          return existing.id;
+        }
+      } catch (_) {
+        // Documento ainda não existe ou leitura inicial bloqueada antes do create.
+      }
+      await ref.set(payload);
+      return deterministicId;
+    }
+    final doc = await _db.collection(Col.orders).add(payload);
     return doc.id;
   }
 
@@ -942,6 +964,23 @@ class FS {
   static Future<void> markNotifRead(String id) =>
       _db.collection(Col.notifications).doc(id).update({'read': true});
 
+  static Future<void> markAllNotifsRead() async {
+    final uid = _uid;
+    if (uid == null) return;
+    final unread = await _db
+        .collection(Col.notifications)
+        .where('userId', isEqualTo: uid)
+        .where('read', isEqualTo: false)
+        .limit(50)
+        .get();
+    if (unread.docs.isEmpty) return;
+    final batch = _db.batch();
+    for (final doc in unread.docs) {
+      batch.update(doc.reference, {'read': true});
+    }
+    await batch.commit();
+  }
+
   static Future<CouponModel?> validateCoupon(String code) async {
     final q = await _db
         .collection(Col.coupons)
@@ -1022,10 +1061,40 @@ class FS {
       });
 
   // ── Companies (Vol.5: coleção companies) ──────────────────────
+  static const List<String> _protectedCompanyFields = [
+    'verified',
+    'plan',
+    'ownerId',
+    'active',
+    'teamSize',
+    'createdAt',
+  ];
+
+  /// Sanitiza atualizações parciais do titular sem perder dados existentes da empresa.
+  static Map<String, dynamic> sanitizeCompanyProfilePatch(
+      Map<String, dynamic> patch) {
+    final safe = Map<String, dynamic>.from(patch);
+    for (final field in _protectedCompanyFields) {
+      safe.remove(field);
+    }
+    return safe;
+  }
+
   static Future<void> saveCompany(CompanyModel c) => _db
       .collection(Col.companies)
       .doc(c.id)
       .set(c.toMap(), SetOptions(merge: true));
+
+  /// Atualização parcial segura (merge/update): preserva CNPJ, status, equipe e histórico.
+  static Future<void> updateCompanyProfile(
+      String companyId, Map<String, dynamic> patch) async {
+    final safe = sanitizeCompanyProfilePatch(patch);
+    if (safe.isEmpty) return;
+    await _db.collection(Col.companies).doc(companyId).update({
+      ...safe,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+  }
 
   static Future<CompanyModel?> getCompanyByOwner(String ownerId) async {
     final q = await _db
@@ -1037,11 +1106,67 @@ class FS {
     return CompanyModel.fromMap(q.docs.first.id, q.docs.first.data());
   }
 
+  static Stream<CompanyModel?> companyByOwnerStream(String ownerId) => _db
+      .collection(Col.companies)
+      .where('ownerId', isEqualTo: ownerId)
+      .limit(1)
+      .snapshots()
+      .map((q) => q.docs.isEmpty
+          ? null
+          : CompanyModel.fromMap(q.docs.first.id, q.docs.first.data()));
+
   static Stream<CompanyModel?> companyStream(String id) => _db
       .collection(Col.companies)
       .doc(id)
       .snapshots()
       .map((s) => s.exists ? CompanyModel.fromMap(s.id, s.data()!) : null);
+
+  static Stream<QuerySnapshot> adminCompaniesStream({int limit = 100}) => _db
+      .collection(Col.companies)
+      .limit(limit)
+      .snapshots();
+
+  /// Edição administrativa de status/plano da empresa usando update parcial — nunca apaga dados existentes.
+  static Future<void> adminUpdateCompanyStatus(
+    String companyId, {
+    bool? active,
+    bool? verified,
+    String? plan,
+    String? adminName,
+  }) async {
+    final patch = <String, dynamic>{
+      if (active != null) 'active': active,
+      if (verified != null) 'verified': verified,
+      if (plan != null) 'plan': plan,
+      'updatedAt': FieldValue.serverTimestamp(),
+    };
+    if (patch.length <= 1) return;
+    await _db.collection(Col.companies).doc(companyId).update(patch);
+    await logAdminAction(
+      'Atualizou status/plano da empresa',
+      target: companyId,
+      adminName: adminName,
+      details: {
+        if (active != null) 'active': active,
+        if (verified != null) 'verified': verified,
+        if (plan != null) 'plan': plan,
+      },
+    );
+  }
+
+  static Stream<Map<String, dynamic>> featureFlagsStream() => _db
+      .collection('config')
+      .doc('featureFlags')
+      .snapshots()
+      .map((d) => d.data() ?? const <String, dynamic>{});
+
+  static Future<Map<String, dynamic>> updateFeatureFlags(
+      Map<String, bool> flags) {
+    return CloudFn.call('atualizarFeatureFlags', {
+      'flags': flags,
+      'confirmed': true,
+    });
+  }
 
   // ── Equipe da empresa (Vol.15: Empresas — Funcionários) ────────
   static Future<void> addEmployee(
@@ -1632,8 +1757,8 @@ class FS {
           {
             'commissionRate': AppConst.commission,
             'maintenanceMode': false,
-            'supportEmail': 'suporte@servicoconecta.com.br',
-            'supportPhone': '(11) 4000-0000'
+            'supportEmail': 'suporte@grupo360tech.com.br',
+            'supportPhone': ''
           });
 
   static Future<void> updatePlatformConfig(Map<String, dynamic> data,

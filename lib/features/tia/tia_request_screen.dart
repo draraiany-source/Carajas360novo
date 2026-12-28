@@ -103,11 +103,16 @@ class _TiaRequestScreenState extends State<TiaRequestScreen> {
     });
   }
 
+  String? _clientActionId;
+
   Future<void> _submit() async {
+    if (_busy) return;
     if ((_category ?? '').isEmpty || _title.text.trim().isEmpty || _description.text.trim().isEmpty) {
       setState(() => _error = 'Informe categoria, título e descrição antes de confirmar.');
       return;
     }
+    final actionId = _clientActionId ??=
+        'tia_req_${DateTime.now().microsecondsSinceEpoch}';
     setState(() {
       _busy = true;
       _error = null;
@@ -115,6 +120,7 @@ class _TiaRequestScreenState extends State<TiaRequestScreen> {
     final result = await TiaService.confirm(TiaProposedAction(
       type: 'request_quote',
       label: 'Solicitar orçamento',
+      actionId: actionId,
       payload: {
         'category': _category,
         'title': _title.text.trim(),
@@ -135,6 +141,7 @@ class _TiaRequestScreenState extends State<TiaRequestScreen> {
     setState(() {
       _busy = false;
       if (result['ok'] == true) {
+        _clientActionId = null;
         _orderId = result['id'] as String?;
         _requestId = result['requestId'] as String?;
         _step = 3;

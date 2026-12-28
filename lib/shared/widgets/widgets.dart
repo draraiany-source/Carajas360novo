@@ -216,7 +216,7 @@ class XpCard extends StatelessWidget {
     final toNext = nextLevelXp(xp);
     final prog = xpProgress(xp);
     return Container(
-      decoration: AppDecorations.gradient(AppGradients.purple, r: 20),
+      decoration: AppDecorations.gradient(AppGradients.primary, r: 20),
       padding: const EdgeInsets.all(18),
       child: Row(children: [
         Expanded(

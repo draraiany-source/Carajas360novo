@@ -1,0 +1,31 @@
+# Stack Coolify / Docker Compose — Homologação Privada Carajás 360 (VPS Contabo)
+# NÃO usar para sobrescrever produção (carajas360.grupo360tech.com.br).
+# Recomenda-se subdomínio privado (ex.: hml.carajas360.grupo360tech.com.br) protegido por
+# Basic Auth do Traefik/Coolify ou Cloudflare Access até aprovação comercial.
+
+services:
+  carajas360-hml-web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+      args:
+        APP_ENV: homolog
+        TRACKING_MAP_ENABLED: "false"
+    restart: unless-stopped
+    expose:
+      - "80"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.carajas360-hml.rule=Host(`${HML_DOMAIN:-hml.carajas360.grupo360tech.com.br}`)"
+      - "traefik.http.routers.carajas360-hml.entrypoints=https"
+      - "traefik.http.routers.carajas360-hml.tls=true"
+      - "traefik.http.routers.carajas360-hml.tls.certresolver=letsencrypt"
+      - "traefik.http.services.carajas360-hml.loadbalancer.server.port=80"
+      # Proteção privada recomendada no Coolify (defina HML_BASIC_AUTH_USERS em formato htpasswd):
+      # - "traefik.http.middlewares.carajas360-hml-auth.basicauth.users=${HML_BASIC_AUTH_USERS}"
+      # - "traefik.http.routers.carajas360-hml.middlewares=carajas360-hml-auth"

@@ -12,7 +12,7 @@ extension PaymentMethodX on PaymentMethod {
         PaymentMethod.boleto => 'Boleto',
         PaymentMethod.googlePay => 'Google Pay',
         PaymentMethod.applePay => 'Apple Pay',
-        PaymentMethod.wallet => 'Carteira ServiçoConecta',
+        PaymentMethod.wallet => 'Carteira Carajás 360',
       };
 
   String get icon => switch (this) {

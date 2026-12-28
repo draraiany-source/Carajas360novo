@@ -193,7 +193,7 @@ class _OnboardState extends State<OnboardingScreen> {
       'img': 4,
       'title': 'Avalie o atendimento',
       'desc': 'Dê sua nota e ajude a manter a qualidade da comunidade.',
-      'color': AppColors.purple
+      'color': AppColors.teal
     },
   ];
 
@@ -883,10 +883,10 @@ class _RegState extends State<RegisterScreen>
         await FS.addXp(50);
         await FS.pushNotif(
             uid,
-            'Bem-vindo ao ServicoConecta!',
+            'Bem-vindo ao Carajás 360!',
             _type == UserType.provider
-                ? 'Sua conta foi criada. Seu cadastro de prestador esta em analise.'
-                : 'Sua conta foi criada. Explore os servicos.',
+                ? 'Sua conta foi criada. Seu cadastro de prestador está em análise.'
+                : 'Sua conta foi criada. Explore os serviços da região.',
             'general');
         await PushSvc.saveToken(uid);
       } catch (e) {
@@ -1203,7 +1203,7 @@ class _RegState extends State<RegisterScreen>
                                         size: 15, weight: FontWeight.w700)),
                                 const SizedBox(height: 6),
                                 Text(
-                                    'Escolha como você vai usar o ServiçoConecta',
+                                    'Escolha como você vai usar o Carajás 360',
                                     style: SpanDs.poppins(
                                         size: 12, color: SpanDs.textSecondary)),
                                 const SizedBox(height: 14),

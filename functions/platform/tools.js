@@ -696,7 +696,7 @@ async function atualizarFeatureFlags(data, ctx) {
   if (!ctx.isAdmin) return fail('permission-denied', 'Apenas admin altera módulos.');
   const flags = data.flags && typeof data.flags === 'object' ? data.flags : null;
   if (!flags) return fail('invalid-argument', 'flags obrigatório.');
-  const allowed = ['explorar', 'tia', 'orcamentos', 'agenda', 'pagamentos', 'whatsapp', 'saude', 'chat'];
+  const allowed = ['explorar', 'tia', 'orcamentos', 'agenda', 'pagamentos', 'whatsapp', 'saude', 'chat', 'ai360Central'];
   const next = {};
   for (const key of allowed) {
     if (typeof flags[key] === 'boolean') next[key] = flags[key];

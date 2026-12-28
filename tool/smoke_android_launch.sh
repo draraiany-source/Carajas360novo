@@ -47,8 +47,14 @@ mkdir -p "$ANDROID_AVD_HOME"
 serial=emulator-5554
 started=false
 cleanup() {
-  if [[ "$started" = true ]]; then "$adb" -s "$serial" emu kill >/dev/null 2>&1 || true; fi
-  rm -rf "$tmp"
+  if [[ "$started" = true ]]; then
+    "$adb" -s "$serial" emu kill >/dev/null 2>&1 || true
+    for _ in {1..15}; do
+      if ! pgrep -f 'emulator.*carajas_qa' >/dev/null 2>&1; then break; fi
+      sleep 1
+    done
+  fi
+  rm -rf "$tmp" || true
 }
 trap cleanup EXIT
 image='system-images;android-35;google_apis;x86_64'

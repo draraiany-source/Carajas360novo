@@ -1,0 +1,25 @@
+# Multi-stage Dockerfile para PWA Web do Carajás 360 (Homologação Privada — Contabo VPS / Coolify)
+# Não injeta segredos no código. Defina APP_ENV=homolog nos build args do Coolify.
+
+FROM ghcr.io/cirruslabs/flutter:3.50.1 AS builder
+WORKDIR /app
+
+ARG APP_ENV=homolog
+ARG TRACKING_MAP_ENABLED=false
+
+COPY pubspec.yaml pubspec.lock ./
+RUN flutter pub get
+
+COPY . .
+RUN flutter build web --release \
+    --dart-define=APP_ENV=${APP_ENV} \
+    --dart-define=TRACKING_MAP_ENABLED=${TRACKING_MAP_ENABLED}
+
+FROM nginx:1.27-alpine AS runtime
+RUN rm -rf /usr/share/nginx/html/*
+COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=builder /app/build/web /usr/share/nginx/html
+
+EXPOSE 80
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD wget -qO- http://127.0.0.1/healthz || exit 1

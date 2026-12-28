@@ -592,40 +592,74 @@ class _RequestServiceState extends State<RequestServiceScreen> {
     });
   }
 
+  String? _clientRequestId;
+
+  String _ensureRequestId() {
+    return _clientRequestId ??=
+        'srv_${DateTime.now().microsecondsSinceEpoch}';
+  }
+
   Future<void> _submit() async {
+    if (_loading) return;
     if (!await ensureSignedIn(context)) return;
     if (!mounted || !_form.currentState!.validate()) return;
     setState(() => _loading = true);
+    final reqKey = _ensureRequestId();
 
-    final orderId = await FS.createOrder({
-      'providerId': widget.providerId,
-      'category': widget.category,
-      'title': _title.text.trim(),
-      'description': _description.text.trim(),
-      'address': _address.text.trim(),
-      'urgent': _urgent,
-    });
+    try {
+      final orderId = await FS.createOrder(
+        {
+          'providerId': widget.providerId,
+          'category': widget.category,
+          'title': _title.text.trim(),
+          'description': _description.text.trim(),
+          'address': _address.text.trim(),
+          'urgent': _urgent,
+        },
+        clientRequestId: reqKey,
+      );
 
-    final roomId = await FS.getOrCreateRoom(widget.providerId);
-    await FS.sendMessage(
-        roomId: roomId,
-        senderName: 'Você',
-        text:
-            '📋 Nova solicitação: ${_title.text.trim()}\n${_description.text.trim()}');
-    await FS.pushNotif(widget.providerId, '📋 Nova solicitação de serviço',
-        _title.text.trim(), 'order');
+      String? roomId;
+      try {
+        roomId = await FS.getOrCreateRoom(widget.providerId);
+        await FS.sendMessage(
+            roomId: roomId,
+            senderName: 'Você',
+            text:
+                '📋 Nova solicitação: ${_title.text.trim()}\n${_description.text.trim()}');
+      } catch (e) {
+        debugPrint('RequestServiceScreen chat notice: $e');
+      }
+      try {
+        await FS.pushNotif(widget.providerId, '📋 Nova solicitação de serviço',
+            _title.text.trim(), 'order');
+      } catch (e) {
+        debugPrint('RequestServiceScreen pushNotif: $e');
+      }
 
-    if (!mounted) return;
-    setState(() => _loading = false);
-    snack(context, '✅ Solicitação enviada! Acompanhe pelo chat.',
-        bg: AppColors.secondary);
-    Navigator.pop(context);
-    Navigator.pushNamed(context, Routes.chat, arguments: {
-      'roomId': roomId,
-      'id': widget.providerId,
-      'name': widget.providerName,
-      'orderId': orderId
-    });
+      _clientRequestId = null;
+      if (!mounted) return;
+      setState(() => _loading = false);
+      snack(context, '✅ Solicitação enviada! Acompanhe pelo chat.',
+          bg: AppColors.secondary);
+      Navigator.pop(context);
+      if (roomId != null) {
+        Navigator.pushNamed(context, Routes.chat, arguments: {
+          'roomId': roomId,
+          'id': widget.providerId,
+          'name': widget.providerName,
+          'orderId': orderId
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      snack(
+        context,
+        'Falha ao enviar solicitação. Tente novamente sem risco de duplicar.',
+        bg: AppColors.error,
+      );
+    }
   }
 
   @override

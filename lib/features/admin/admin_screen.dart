@@ -289,7 +289,7 @@ class _UsersTabState extends State<_UsersTab> {
       case 'provider':
         return AppColors.primary;
       case 'company':
-        return AppColors.purple;
+        return AppColors.teal;
       case 'deliverer':
         return AppColors.delivery;
       default:
@@ -430,19 +430,21 @@ class _ValidationTab extends StatelessWidget {
 
   Widget _pendingCompanies(BuildContext context) =>
       StreamBuilder<QuerySnapshot>(
-        stream: FS.pendingCompaniesStream(),
+        stream: FS.adminCompaniesStream(),
         builder: (_, s) {
           final docs = s.data?.docs ?? [];
           if (docs.isEmpty)
             return const EmptyState(
-                emoji: '✅',
-                title: 'Sem pendências',
-                subtitle: 'Todas as empresas aprovadas');
+                emoji: '🏢',
+                title: 'Sem empresas cadastradas',
+                subtitle: 'Novos cadastros de empresas aparecerão aqui');
           return ListView.builder(
               padding: const EdgeInsets.all(16),
               itemCount: docs.length,
               itemBuilder: (_, i) {
                 final d = docs[i].data() as Map<String, dynamic>;
+                final verified = d['verified'] == true;
+                final active = d['active'] != false;
                 return Container(
                     margin: const EdgeInsets.only(bottom: 8),
                     decoration: AppDecorations.card(r: 14),
@@ -451,7 +453,7 @@ class _ValidationTab extends StatelessWidget {
                       AppAvatar(
                           name: d['name'] ?? '?',
                           size: 44,
-                          bg: AppColors.purple,
+                          bg: AppColors.teal,
                           r: 12),
                       const SizedBox(width: 12),
                       Expanded(
@@ -461,24 +463,48 @@ class _ValidationTab extends StatelessWidget {
                             Text(d['name'] ?? '—',
                                 style: const TextStyle(
                                     fontWeight: FontWeight.w700, fontSize: 14)),
-                            Text('CNPJ: ${d['cnpj'] ?? '—'}',
+                            Text(
+                                'CNPJ: ${d['cnpj'] ?? '—'} · ${verified ? 'Verificada' : 'Pendente'} · ${active ? 'Ativa' : 'Inativa'}',
                                 style: const TextStyle(
                                     fontSize: 11, color: AppColors.textLight)),
                           ])),
-                      ElevatedButton(
-                          onPressed: () async {
-                            await FS.approveCompany(docs[i].id);
-                            if (context.mounted)
-                              snack(context, '✅ Empresa aprovada!',
-                                  bg: AppColors.secondary);
-                          },
-                          style: ElevatedButton.styleFrom(
-                              backgroundColor: AppColors.secondary,
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 14, vertical: 8)),
-                          child: const Text('Aprovar',
-                              style: TextStyle(
-                                  fontSize: 12, fontWeight: FontWeight.w700))),
+                      if (!verified)
+                        ElevatedButton(
+                            onPressed: () async {
+                              await FS.adminUpdateCompanyStatus(
+                                docs[i].id,
+                                verified: true,
+                                active: true,
+                              );
+                              if (context.mounted)
+                                snack(context, '✅ Empresa aprovada sem perda de dados!',
+                                    bg: AppColors.secondary);
+                            },
+                            style: ElevatedButton.styleFrom(
+                                backgroundColor: AppColors.secondary,
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 12, vertical: 8)),
+                            child: const Text('Aprovar',
+                                style: TextStyle(
+                                    fontSize: 12, fontWeight: FontWeight.w700)))
+                      else
+                        OutlinedButton(
+                            onPressed: () async {
+                              await FS.adminUpdateCompanyStatus(
+                                docs[i].id,
+                                active: !active,
+                              );
+                              if (context.mounted)
+                                snack(
+                                    context,
+                                    !active
+                                        ? 'Empresa reativada com dados preservados.'
+                                        : 'Empresa desativada com dados preservados.',
+                                    bg: AppColors.primary);
+                            },
+                            child: Text(active ? 'Desativar' : 'Reativar',
+                                style: const TextStyle(
+                                    fontSize: 12, fontWeight: FontWeight.w700))),
                     ]));
               });
         },
@@ -872,7 +898,7 @@ class _FinancialTab extends StatelessWidget {
             XFile.fromData(Uint8List.fromList(bytes),
                 name: name, mimeType: 'text/csv'),
           ],
-          text: 'Relatório financeiro — ServiçoConecta',
+          text: 'Relatório financeiro — Carajás 360',
         ));
       } else {
         final doc = pw.Document();
@@ -884,7 +910,7 @@ class _FinancialTab extends StatelessWidget {
                     style: pw.TextStyle(
                         fontSize: 22, fontWeight: pw.FontWeight.bold)),
                 pw.Text(
-                    'ServiçoConecta — ${DateTime.now().day}/${DateTime.now().month}/${DateTime.now().year}',
+                    'Carajás 360 — ${DateTime.now().day}/${DateTime.now().month}/${DateTime.now().year}',
                     style: const pw.TextStyle(
                         fontSize: 11, color: PdfColors.grey700)),
                 pw.SizedBox(height: 20),
@@ -931,7 +957,7 @@ class _FinancialTab extends StatelessWidget {
           files: [
             XFile.fromData(pdfBytes, name: name, mimeType: 'application/pdf'),
           ],
-          text: 'Relatório financeiro — ServiçoConecta',
+          text: 'Relatório financeiro — Carajás 360',
         ));
       }
     } catch (e) {
@@ -1521,13 +1547,13 @@ class _SettingsTabState extends State<_SettingsTab> {
                         controller: _emailCtrl,
                         decoration: const InputDecoration(
                             prefixIcon: Icon(Icons.email_outlined),
-                            hintText: 'suporte@servicoconecta.com.br')),
+                            hintText: 'suporte@grupo360tech.com.br')),
                     const SizedBox(height: 10),
                     TextFormField(
                         controller: _phoneCtrl,
                         decoration: const InputDecoration(
                             prefixIcon: Icon(Icons.phone_outlined),
-                            hintText: '(11) 4000-0000')),
+                            hintText: 'Telefone/WhatsApp oficial (opcional)')),
                     const SizedBox(height: 20),
                     Container(
                         decoration: AppDecorations.card(r: 14),
@@ -1543,7 +1569,7 @@ class _SettingsTabState extends State<_SettingsTab> {
                           onChanged: (v) =>
                               setState(() => _maintenanceMode = v),
                         )),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 16),
                     SizedBox(
                         width: double.infinity,
                         child: ElevatedButton(
@@ -1563,7 +1589,118 @@ class _SettingsTabState extends State<_SettingsTab> {
                                       fontWeight: FontWeight.w800,
                                       fontSize: 15)),
                         )),
+                    const SizedBox(height: 24),
+                    const _FeatureFlagsSection(),
                   ]));
         },
       );
+}
+
+class _FeatureFlagsSection extends StatefulWidget {
+  const _FeatureFlagsSection();
+
+  @override
+  State<_FeatureFlagsSection> createState() => _FeatureFlagsSectionState();
+}
+
+class _FeatureFlagsSectionState extends State<_FeatureFlagsSection> {
+  static const _definitions = [
+    ('explorar', 'Explorar vitrine e busca', true),
+    ('tia', 'Assistente Tia Carajás', true),
+    ('orcamentos', 'Solicitações e orçamentos', true),
+    ('agenda', 'Agenda de serviços', true),
+    ('saude', 'Módulo Saúde', true),
+    ('chat', 'Chat cliente ↔ prestador', true),
+    ('pagamentos', 'Pagamentos integrados (desligado em homologação)', false),
+    ('whatsapp', 'Integração WhatsApp', false),
+    ('ai360Central', 'Central 360 AI real (manter desligada até autorização)', false),
+  ];
+
+  bool _saving = false;
+  Map<String, bool>? _draft;
+
+  Future<void> _saveFlags(Map<String, bool> flags) async {
+    setState(() => _saving = true);
+    try {
+      final res = await FS.updateFeatureFlags(flags);
+      if (!mounted) return;
+      final ok = res['ok'] == true;
+      snack(
+        context,
+        ok
+            ? 'Módulos da plataforma atualizados.'
+            : (res['message']?.toString() ?? 'Falha ao atualizar módulos.'),
+        bg: ok ? AppColors.secondary : AppColors.error,
+      );
+    } catch (_) {
+      if (mounted) {
+        snack(context, 'Não foi possível salvar os módulos.',
+            bg: AppColors.error);
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<Map<String, dynamic>>(
+      stream: FS.featureFlagsStream(),
+      builder: (_, snap) {
+        final remote = snap.data ?? const <String, dynamic>{};
+        final values = _draft ??
+            {
+              for (final item in _definitions)
+                item.$1: remote[item.$1] is bool
+                    ? remote[item.$1] as bool
+                    : item.$3,
+            };
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Feature flags e módulos da plataforma',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+            const SizedBox(height: 4),
+            const Text(
+              'Controle centralizado via atualizarFeatureFlags. Pagamentos e 360 AI real permanecem desativados até autorização.',
+              style: TextStyle(fontSize: 12, color: AppColors.textLight),
+            ),
+            const SizedBox(height: 10),
+            Container(
+              decoration: AppDecorations.card(r: 14),
+              child: Column(
+                children: [
+                  for (final item in _definitions)
+                    SwitchListTile(
+                      dense: true,
+                      title: Text(item.$2,
+                          style: const TextStyle(
+                              fontWeight: FontWeight.w600, fontSize: 13)),
+                      subtitle: Text('Chave: ${item.$1}',
+                          style: const TextStyle(
+                              fontSize: 10, color: AppColors.textLight)),
+                      value: values[item.$1] ?? item.$3,
+                      activeColor: AppColors.primary,
+                      onChanged: (v) => setState(() {
+                        _draft = {...values, item.$1: v};
+                      }),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton(
+                onPressed: _saving ? null : () => _saveFlags(values),
+                child: Text(_saving
+                    ? 'Aplicando módulos...'
+                    : 'Aplicar feature flags'),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
 }

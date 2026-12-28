@@ -9,6 +9,7 @@ import '../../core/utils/demo_data.dart';
 import '../../shared/models/models.dart';
 import '../../shared/services/firebase_service.dart';
 import '../../shared/widgets/widgets.dart';
+import '../profile/plans_screen.dart';
 
 class WalletScreen extends StatefulWidget {
   const WalletScreen({super.key});
@@ -392,165 +393,7 @@ class _WalletState extends State<WalletScreen>
                     side: const BorderSide(color: AppColors.primary)))),
       ]));
 
-  Widget _plans() => StreamBuilder<UserModel?>(
-        stream: _uid.isNotEmpty ? FS.userStream(_uid) : const Stream.empty(),
-        builder: (_, snap) {
-          final currentPlan = snap.data?.plan ?? PlanTier.free;
-          return ListView(padding: const EdgeInsets.all(16), children: [
-            const Text('Escolha seu plano',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 4),
-            const Text('Desbloqueie mais benefícios',
-                style: TextStyle(fontSize: 13, color: AppColors.textLight)),
-            const SizedBox(height: 20),
-            for (final p in _plansData)
-              _planCard(p, isCurrent: p['tier'] == currentPlan),
-          ]);
-        },
-      );
-
-  Widget _planCard(Map<String, dynamic> p, {required bool isCurrent}) =>
-      Container(
-        margin: const EdgeInsets.only(bottom: 14),
-        decoration: AppDecorations.gradient(p['grad'] as Gradient, r: 20),
-        padding: const EdgeInsets.all(20),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-            Text(p['name'] as String,
-                style: const TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w900,
-                    color: Colors.white)),
-            if (isCurrent)
-              Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                      color: AppColors.success,
-                      borderRadius: BorderRadius.circular(20)),
-                  child: const Text('✓ Ativo',
-                      style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800)))
-            else if (p['badge'] != null)
-              Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.25),
-                      borderRadius: BorderRadius.circular(20)),
-                  child: Text(p['badge'] as String,
-                      style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700))),
-          ]),
-          const SizedBox(height: 4),
-          Text(p['price'] as String,
-              style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w900,
-                  fontSize: 22)),
-          const SizedBox(height: 12),
-          for (final f in (p['features'] as List<String>))
-            Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Row(children: [
-                  const Icon(Icons.check_circle_rounded,
-                      color: Colors.white70, size: 16),
-                  const SizedBox(width: 8),
-                  Text(f,
-                      style: TextStyle(
-                          color: Colors.white.withOpacity(0.9), fontSize: 13))
-                ])),
-          const SizedBox(height: 14),
-          SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                onPressed: isCurrent ? null : () => _subscribe(context, p),
-                style: ElevatedButton.styleFrom(
-                    backgroundColor:
-                        Colors.white.withOpacity(isCurrent ? 0.1 : 0.25),
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12))),
-                child: Text(isCurrent ? 'Plano atual' : 'Assinar ${p['name']}',
-                    style: const TextStyle(fontWeight: FontWeight.w700)),
-              )),
-        ]),
-      );
-
-  void _subscribe(BuildContext context, Map<String, dynamic> plan) {
-    final price = plan['priceValue'] as double;
-    if (price <= 0) {
-      snack(context,
-          'Planos pagos ficam disponíveis quando o faturamento real estiver ativo.',
-          bg: AppColors.warning);
-      return;
-    }
-    showModalBottomSheet(
-        context: context,
-        builder: (_) => Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                const SheetHandle(),
-                const SizedBox(height: 16),
-                Text('Assinar ${plan['name']}',
-                    style: const TextStyle(
-                        fontSize: 18, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 4),
-                Text('Escolha a forma de pagamento',
-                    style: const TextStyle(
-                        fontSize: 13, color: AppColors.textLight)),
-                const SizedBox(height: 16),
-                ListTile(
-                  leading: const Text('⚡', style: TextStyle(fontSize: 22)),
-                  title: const Text('PIX',
-                      style: TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: const Text('Confirmação instantânea',
-                      style: TextStyle(fontSize: 11)),
-                  onTap: () {
-                    Navigator.pop(context);
-                    Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) => PixScreen(
-                                amount: price,
-                                desc: 'Assinatura ${plan['name']}',
-                                onPaid: () async {
-                                  snack(context,
-                                      'Assinatura depende de pagamento real (desligado em staging).',
-                                      bg: AppColors.warning);
-                                })));
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(Icons.credit_card_rounded,
-                      color: AppColors.primary),
-                  title: const Text('Cartão de crédito',
-                      style: TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle:
-                      const Text('Em até 12x', style: TextStyle(fontSize: 11)),
-                  onTap: () {
-                    Navigator.pop(context);
-                    Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) => CardPaymentScreen(
-                                amount: price,
-                                desc: 'Assinatura ${plan['name']}',
-                                onPaid: () async {
-                                  snack(context,
-                                      'Assinatura depende de pagamento real (desligado em staging).',
-                                      bg: AppColors.warning);
-                                })));
-                  },
-                ),
-              ]),
-            ));
-  }
+  Widget _plans() => const PlansScreen();
 
   static final _demoTxs = [
     TransactionModel(
@@ -594,51 +437,10 @@ class _WalletState extends State<WalletScreen>
         userId: 'u',
         type: 'debit',
         amount: 87.40,
-        description: 'MercadoConecta',
+        description: 'Marketplace regional',
         icon: '🛒',
         status: 'done',
         createdAt: DateTime.now().subtract(const Duration(days: 3))),
-  ];
-
-  static final _plansData = [
-    {
-      'name': 'Básico',
-      'price': 'Grátis',
-      'priceValue': 0.0,
-      'tier': PlanTier.free,
-      'grad': AppGradients.dark,
-      'badge': null,
-      'features': ['1 solicitação por semana', 'Suporte por chat']
-    },
-    {
-      'name': 'Profissional',
-      'price': 'R\$ 49,90/mês',
-      'priceValue': 49.90,
-      'tier': PlanTier.professional,
-      'grad': AppGradients.primary,
-      'badge': '⭐ Popular',
-      'features': [
-        'Serviços ilimitados',
-        'Destaque na busca',
-        'Suporte prioritário',
-        'Cupons exclusivos'
-      ]
-    },
-    {
-      'name': 'Premium',
-      'price': 'R\$ 99,90/mês',
-      'priceValue': 99.90,
-      'tier': PlanTier.premium,
-      'grad': AppGradients.gold,
-      'badge': '💎 Melhor',
-      'features': [
-        'Tudo ilimitado',
-        'IA Assistente',
-        'Saúde incluída',
-        'Aluguel com desconto',
-        'Gerente dedicado'
-      ]
-    },
   ];
 }
 
@@ -681,7 +483,7 @@ class _PixState extends State<PixScreen> {
     setState(() => _loading = true);
 
     // Tenta gerar um PIX real pela Cloud Function (Mercado Pago).
-    final email = '${_uid.isNotEmpty ? _uid : 'demo'}@servicoconecta.com.br';
+    final email = '${_uid.isNotEmpty ? _uid : 'cliente'}@carajas360.grupo360tech.com.br';
     final pix = await PaySvc.generatePix(
         amount: widget.amount,
         description: widget.desc,
@@ -703,16 +505,15 @@ class _PixState extends State<PixScreen> {
       _countdownStart();
       _startPolling();
     } else {
-      // Sem gateway: não auto-credita (evita abuso em produção/demo).
+      // Sem gateway configurado: nunca gera QR/código PIX fictício nem aprova cobrança.
       setState(() {
         _loading = false;
-        _code =
-            '00020126580014BR.GOV.BCB.PIX0136${_uid.isNotEmpty ? _uid : 'demo'}@servicoconecta.com.br5204000053039865802BR5925ServicoConecta6009SAO PAULO62070503***6304ABCD';
+        _code = null;
+        _paymentId = null;
       });
-      _countdownStart();
       if (mounted) {
         snack(context,
-            'Pagamentos PIX ainda não configurados. Configure o gateway para confirmar recargas.',
+            'Pagamentos PIX aguardam ativação do gateway comercial. Nenhuma cobrança foi gerada.',
             bg: AppColors.warning);
       }
     }
@@ -781,8 +582,10 @@ class _PixState extends State<PixScreen> {
                         _paid
                             ? 'Pagamento confirmado!'
                             : _loading
-                                ? 'Gerando QR Code...'
-                                : 'Aguardando pagamento...',
+                                ? 'Consultando gateway...'
+                                : (_code == null
+                                    ? 'Gateway PIX desativado'
+                                    : 'Aguardando pagamento...'),
                         style: const TextStyle(
                             color: Colors.white,
                             fontWeight: FontWeight.w700,
@@ -805,6 +608,26 @@ class _PixState extends State<PixScreen> {
                     child: CircularProgressIndicator(color: AppColors.pix))
               else if (_paid)
                 _success()
+              else if (_code == null)
+                Container(
+                  decoration: AppDecorations.card(r: 20),
+                  padding: const EdgeInsets.all(20),
+                  child: const Column(children: [
+                    Icon(Icons.lock_clock_rounded,
+                        size: 44, color: AppColors.warning),
+                    SizedBox(height: 12),
+                    Text('Cobrança PIX ainda não habilitada',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w800, fontSize: 16),
+                        textAlign: TextAlign.center),
+                    SizedBox(height: 6),
+                    Text(
+                        'Este ambiente de homologação não gera QR Code nem realiza cobranças reais até ativação autorizada do gateway.',
+                        style: TextStyle(
+                            fontSize: 13, color: AppColors.textLight),
+                        textAlign: TextAlign.center),
+                  ]),
+                )
               else
                 _qr(),
             ])),

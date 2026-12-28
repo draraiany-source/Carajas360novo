@@ -73,11 +73,11 @@ class SupportScreen extends StatelessWidget {
                           '📧',
                           'E-mail',
                           () => _launch(
-                              'mailto:suporte@servicoconecta.com.br?subject=Ajuda%20ServiçoConecta'))),
+                              'mailto:suporte@grupo360tech.com.br?subject=Ajuda%20Carajas%20360'))),
                   const SizedBox(width: 8),
                   Expanded(
                       child: _contactBtn(
-                          '📞', 'Ligar', () => _launch('tel:+551140000000')))
+                          '🎟️', 'Chamado', () => _openTicket(context)))
                 ]),
               ])),
           const SizedBox(height: 20),
@@ -556,60 +556,60 @@ class LegalScreen extends StatelessWidget {
 
   static const _terms = '''
 1. ACEITAÇÃO DOS TERMOS
-Ao utilizar o ServiçoConecta, você concorda com estes Termos de Uso. Caso não concorde, não utilize a plataforma.
+Ao utilizar o Carajás 360 (plataforma do Grupo 360 Tech), você concorda com estes Termos de Uso. Caso não concorde, não utilize a plataforma.
 
 2. DESCRIÇÃO DO SERVIÇO
-O ServiçoConecta é uma plataforma de intermediação entre clientes e prestadores de serviços, incluindo módulos de saúde, entregas, mercado e aluguel.
+O Carajás 360 é uma plataforma regional de intermediação entre clientes, prestadores de serviços e empresas, incluindo vitrine regional, solicitações de orçamento, catálogo comercial, saúde e atendimento assistido.
 
-3. CADASTRO
-O usuário deve fornecer informações verdadeiras e atualizadas. Contas falsas ou fraudulentas serão suspensas.
+3. CADASTRO E VERACIDADE
+O usuário deve fornecer informações verdadeiras e atualizadas. Prestadores e empresas passam por validação documental e cadastral. Contas falsas ou fraudulentas poderão ser suspensas.
 
-4. PAGAMENTOS
-Os valores são retidos em custódia até a conclusão do serviço. A comissão da plataforma é de 15% sobre cada transação.
+4. CONTRATAÇÕES, PLANOS E PAGAMENTOS
+As condições comerciais, planos e modalidades de destaque regional seguem os termos vigentes na contratação. Quando os pagamentos integrados estiverem habilitados, as regras de repasse e estorno serão informadas de forma transparente antes da confirmação.
 
 5. CANCELAMENTOS
-Cancelamentos podem estar sujeitos a taxas, conforme o status do pedido no momento do cancelamento.
+Cancelamentos de solicitações ou reservas podem ser realizados pelo cliente, prestador ou empresa conforme o estágio do pedido, com registro de histórico.
 
 6. RESPONSABILIDADES
-O ServiçoConecta atua como intermediário e não se responsabiliza pela execução técnica dos serviços prestados por terceiros.
+O Carajás 360 atua como plataforma de conexão regional e não executa diretamente os serviços técnicos prestados por profissionais ou empresas cadastradas.
 
-7. CONDUTA
-É proibido o uso da plataforma para fins ilícitos, discriminatórios ou que violem direitos de terceiros.
+7. CONDUTA E ISOLAMENTO
+É proibido o uso da plataforma para fins ilícitos, discriminatórios, envio de solicitações abusivas ou tentativa de acesso indevido a dados de terceiros.
 
 8. RESCISÃO
-Reservamo-nos o direito de suspender ou encerrar contas que violem estes termos.
+Reservamo-nos o direito de suspender ou encerrar contas que violem estes termos, preservando registros exigidos por obrigação legal.
 
 9. ALTERAÇÕES
-Estes termos podem ser atualizados periodicamente. O uso continuado da plataforma implica aceitação das mudanças.
+Estes termos podem ser atualizados periodicamente, com aviso na plataforma.
 ''';
 
   static const _privacy = '''
-1. DADOS COLETADOS
-Coletamos nome, e-mail, telefone, CPF/CNPJ, endereço e localização para viabilizar a prestação de serviços.
+1. CONTROLADOR E DADOS COLETADOS
+O Carajás 360 (Grupo 360 Tech) coleta nome, e-mail, telefone, CPF/CNPJ, cidade/endereço e documentos de validação estritamente necessários para operação segura da plataforma.
 
 2. FINALIDADE
-Os dados são usados para autenticação, processamento de pagamentos, geolocalização de profissionais e comunicação entre as partes.
+Os dados são usados para autenticação, prevenção a fraudes, verificação de identidade de prestadores e empresas, comunicação entre as partes e acompanhamento de solicitações.
 
-3. BASE LEGAL (LGPD)
-O tratamento de dados segue a Lei Geral de Proteção de Dados (Lei 13.709/2018), com base no consentimento do titular e na execução de contrato.
+3. BASE LEGAL (LGPD — LEI Nº 13.709/2018)
+O tratamento de dados ocorre com fundamento na execução de contrato, cumprimento de obrigação legal/regulatória, exercício regular de direitos e consentimento do titular quando aplicável.
 
-4. COMPARTILHAMENTO
-Seus dados podem ser compartilhados com prestadores de serviço, processadores de pagamento (PIX/cartão) e autoridades quando exigido por lei.
+4. ISOLAMENTO E COMPARTILHAMENTO
+Documentos de identidade são armazenados em área privada com acesso restrito ao titular e à moderação autorizada. Dados operacionais são compartilhados apenas entre as partes envolvidas em uma solicitação ou quando exigido por lei.
 
-5. SEGURANÇA
-Utilizamos criptografia e controles de acesso para proteger seus dados contra acesso não autorizado.
+5. SEGURANÇA DA INFORMAÇÃO
+Aplicamos criptografia em trânsito (HTTPS/TLS), regras de controle de acesso por perfil e isolamento entre empresas e usuários, além de trilhas de auditoria administrativa.
 
 6. RETENÇÃO
-Os dados são mantidos pelo tempo necessário para cumprir as finalidades descritas ou obrigações legais.
+Os dados são mantidos pelo período necessário às finalidades informadas ou para cumprimento de obrigações legais e fiscais.
 
-7. SEUS DIREITOS
-Você pode solicitar acesso, correção, portabilidade ou exclusão dos seus dados a qualquer momento pelo suporte.
+7. SEUS DIREITOS COMO TITULAR
+Você pode exercer a qualquer momento, pelo aplicativo ou pelo canal de privacidade, os direitos de confirmação, acesso, correção, portabilidade, revogação de consentimento e eliminação/anonimização de dados desnecessários.
 
-8. COOKIES E RASTREAMENTO
-Utilizamos identificadores para melhorar a experiência e segurança, sem venda de dados a terceiros para fins de marketing.
+8. COOKIES E SESSÃO
+Utilizamos armazenamento local e tokens seguros apenas para autenticação, recuperação de sessão e funcionamento do aplicativo (PWA/mobile), sem venda de dados a terceiros.
 
 9. CONTATO DO ENCARREGADO (DPO)
-Dúvidas sobre privacidade podem ser enviadas para privacidade@servicoconecta.com.br.
+Solicitações sobre privacidade e LGPD podem ser enviadas para privacidade@grupo360tech.com.br ou pela Central de Ajuda do aplicativo.
 ''';
 
   @override
@@ -643,7 +643,7 @@ Dúvidas sobre privacidade podem ser enviadas para privacidade@servicoconecta.co
                               fontWeight: FontWeight.w800,
                               fontSize: 16)),
                       const SizedBox(height: 2),
-                      const Text('Última atualização: Julho de 2026',
+                      const Text('Carajás 360 · Grupo 360 Tech · Dezembro de 2026',
                           style:
                               TextStyle(color: Colors.white70, fontSize: 11)),
                     ])),
@@ -678,7 +678,7 @@ class ReferralScreen extends StatelessWidget {
   }
 
   String get _shareMessage =>
-      'Baixe o ServiçoConecta e use meu código $_code no cadastro. '
+      'Baixe o Carajás 360 e use meu código $_code no cadastro. '
       'Você ganha R\$ 10 no primeiro serviço e eu também! 🎉';
 
   @override
