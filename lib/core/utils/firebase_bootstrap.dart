@@ -16,7 +16,8 @@ abstract final class FirebaseBootstrap {
 
   static bool get hasPlaceholderKeys {
     final key = DefaultFirebaseOptions.currentPlatform.apiKey;
-    return key.contains('COLE_SUA') || key.contains('demo-api-key');
+    return key.contains('COLE_SUA') || key.contains('demo-api-key') ||
+        DefaultFirebaseOptions.currentPlatform.projectId.startsWith('demo-');
   }
 
   static bool get shouldUseEmulator {
@@ -61,7 +62,22 @@ abstract final class FirebaseBootstrap {
       default:
         throw StateError('APP_ENV inválido.');
     }
-    await Firebase.initializeApp(options: options);
+    // Android FirebaseInitProvider already initializes DEFAULT from the
+    // compiled google-services resources. Reuse it; never create a second app.
+    final FirebaseApp initialized;
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      initialized = await Firebase.initializeApp();
+      final native = initialized.options;
+      if (native.projectId != options.projectId ||
+          native.appId != options.appId ||
+          native.apiKey != options.apiKey ||
+          native.messagingSenderId != options.messagingSenderId ||
+          native.storageBucket != options.storageBucket) {
+        throw StateError('Firebase nativo não corresponde à configuração Dart.');
+      }
+    } else {
+      initialized = await Firebase.initializeApp(options: options);
+    }
 
     if (!shouldUseEmulator) {
       if (hasPlaceholderKeys && kReleaseMode) {

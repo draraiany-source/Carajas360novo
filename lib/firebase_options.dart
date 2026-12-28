@@ -25,7 +25,7 @@ class DefaultFirebaseOptions {
   }
 
   static const android = FirebaseOptions(
-    apiKey: 'COLE_SUA_ANDROID_API_KEY',
+    apiKey: 'A00000000000000000000000000000000000000',
     appId: '1:000000000000:android:0000000000000000',
     messagingSenderId: '000000000000',
     projectId: 'demo-carajas360',

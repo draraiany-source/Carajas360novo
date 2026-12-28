@@ -261,7 +261,55 @@ void main() {
       );
       _pass('wrong password rejected ($message)');
 
-      // 7) clear token again (logout)
+      // 7) Real reset in the emulator, never send email externally.
+      final recoveryUri = Uri.parse(
+        'http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=$apiKey',
+      );
+      final resetUri = Uri.parse(
+        'http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:resetPassword?key=$apiKey',
+      );
+      await _httpJson('POST', recoveryUri, {
+        'requestType': 'PASSWORD_RESET',
+        'email': email,
+      });
+      final codes = await _httpJson('GET', Uri.parse(
+        'http://127.0.0.1:9099/emulator/v1/projects/$projectId/oobCodes',
+      ), null);
+      final match = (codes['oobCodes'] as List<dynamic>)
+          .where((x) => x['email'] == email && x['requestType'] == 'PASSWORD_RESET')
+          .single as Map<String, dynamic>;
+      final code = match['oobCode'] as String;
+      expect(code, isNotEmpty);
+      final verified = await _httpJson('POST', resetUri, {'oobCode': code});
+      expect(verified['email'], email);
+      _pass('password recovery code validated for correct account');
+      const newPassword = 'NovaSenhaQA456!';
+      await _httpJson('POST', resetUri, {
+        'oobCode': code,
+        'newPassword': newPassword,
+      });
+      await _httpJson('POST', resetUri, {
+        'oobCode': code,
+        'newPassword': wrongPassword,
+      }, expectError: true);
+      _pass('reset code cannot be reused');
+      await _httpJson('POST', signInUri, {
+        'email': email,
+        'password': password,
+        'returnSecureToken': true,
+      }, expectError: true);
+      final renewed = await _httpJson('POST', signInUri, {
+        'email': email,
+        'password': newPassword,
+        'returnSecureToken': true,
+      });
+      expect(renewed['localId'], uid);
+      final restoredProfile = await _httpJson('GET', docUri, null,
+          bearer: renewed['idToken'] as String);
+      expect((restoredProfile['fields'] as Map)['email']['stringValue'], email);
+      _pass('old password rejected, new password restores same profile');
+
+      // 8) clear token again (logout)
       idToken = '';
       _pass('signOut simulation again: discarded idToken (logout)');
 

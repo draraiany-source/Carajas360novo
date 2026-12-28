@@ -43,7 +43,7 @@ def audit(root, paths, android_web_only=False):
     domain_configs = config.findall('domain-config')
     check('HTTP debug limitado a loopback/emulador',config.find('base-config').get('cleartextTrafficPermitted') == 'false' and len(domain_configs)==1 and domain_configs[0].get('cleartextTrafficPermitted')=='true' and {d.text for d in config.findall('.//domain')}=={'10.0.2.2','127.0.0.1','localhost'} and all(d.get('includeSubdomains')=='false' for d in config.findall('.//domain')))
     qa = json.loads(read('android/app/src/debug/google-services.json'))
-    check('Firebase Android debug demo exclusivo', qa['project_info']['project_id']=='demo-carajas360' and bool(qa['client']) and all(c['client_info']['android_client_info']['package_name']=='br.com.servicoconecta.qa' and bool(c['api_key']) and all(k['current_key'].startswith('demo-') or 'COLE_SUA' in k['current_key'] for k in c['api_key']) for c in qa['client']))
+    check('Firebase Android debug demo exclusivo', qa['project_info']['project_id']=='demo-carajas360' and bool(qa['client']) and all(c['client_info']['android_client_info']['package_name']=='br.com.servicoconecta.qa' and bool(c['api_key']) and all(k['current_key'].startswith('demo-') or 'COLE_SUA' in k['current_key'] or k['current_key']==('A'+'0'*38) for k in c['api_key']) for c in qa['client']))
     if not android_web_only:
         check('iOS identificador preservado', plistlib.loads((root/'ios/Runner/Info.plist').read_bytes())['CFBundleIdentifier']=='br.com.servicoconecta')
         check('iOS projeto Xcode presente', 'ios/Runner.xcodeproj/project.pbxproj' in paths)
