@@ -1,6 +1,6 @@
 {
   "schema": "grupo360tech.matriz-unica/v1",
-  "updatedAt": "2026-12-28T22:38:00Z",
+  "updatedAt": "2026-12-29T06:00:00Z",
   "project": {
     "id": "carajas360",
     "name": "Carajás 360",
@@ -61,12 +61,14 @@
     "backupRestoreSha256Verified": true
   },
   "ciProofs": {
-    "lastCompletedCycleAll4GreenSha": "598ad5f",
-    "qaAndroidAndBrowser": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52396365263",
-    "androidQaApkSha256": "54596507351132d41261eaa3733c8c29ea70a5d2c352722df6e99019da608f40",
-    "marketplaceFunctionsAndBrowser": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52399291294",
-    "providerDocs4Emulators": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52399291326",
-    "iosSimulatorMacos": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52396365319"
+    "lastCompletedCycleAll4GreenSha": "44581ef",
+    "qaAndroidAndBrowser": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52400752075",
+    "androidQaApkArtifactUrl": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52400752075/artifacts/18093338803",
+    "androidQaApkArtifactId": 18093338803,
+    "androidQaApkSizeBytes": 105466631,
+    "marketplaceFunctionsAndBrowser": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52400752154",
+    "providerDocs4Emulators": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52400752085",
+    "iosSimulatorMacos": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52400752142"
   },
   "completion": {
     "technicalPercent": 99,
