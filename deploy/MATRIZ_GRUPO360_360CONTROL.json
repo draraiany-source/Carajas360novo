@@ -1,6 +1,6 @@
 {
   "schema": "grupo360tech.matriz-unica/v1",
-  "updatedAt": "2026-12-31T00:46:00Z",
+  "updatedAt": "2026-12-31T06:00:00Z",
   "project": {
     "id": "carajas360",
     "name": "Carajás 360",
@@ -74,7 +74,7 @@
     "publicationManual": "deploy/PUBLICACAO_LOJAS_ANDROID_IOS.md"
   },
   "verification": {
-    "totalAutomatedChecksPassed": 473,
+    "totalAutomatedChecksPassed": 474,
     "totalAutomatedChecksFailed": 0,
     "totalAutomatedChecksSkipped": 0,
     "screensAuditedCount": 39,
@@ -82,6 +82,7 @@
     "live4RoleE2eChecksPassed": 10,
     "zeroBlazeSparkOnlyE2eChecksPassed": 7,
     "contaboStorageUnitTestsPassed": 3,
+    "androidSmokeZeroBlazeVerifierTested": true,
     "simulatedCommissionCashbackAndRefundVerified": true,
     "firebaseHomologSparkScriptVerified": true,
     "dockerComposeConfigVerified": true,
@@ -90,14 +91,15 @@
     "pwaReleaseBuildContaboModeVerified": true
   },
   "ciProofs": {
-    "lastCompletedCycleAll4GreenSha": "44581ef",
-    "qaAndroidAndBrowser": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52400752075",
-    "androidQaApkArtifactUrl": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52400752075/artifacts/18093338803",
-    "androidQaApkArtifactId": 18093338803,
-    "androidQaApkSizeBytes": 105466631,
-    "marketplaceFunctionsAndBrowser": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52400752154",
-    "providerDocs4Emulators": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52400752085",
-    "iosSimulatorMacos": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52400752142"
+    "lastCompletedCycleAll4GreenSha": "9f53bd8",
+    "qaAndroidAndBrowser": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52889057915",
+    "androidQaApkArtifactUrl": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52889057915/artifacts/18299471334",
+    "androidQaApkArtifactId": 18299471334,
+    "androidQaApkSizeBytes": 105475940,
+    "androidQaApkSha256": "1b307e67c876cbb91e891228e37f9d07366dfe878270ec6951817dada0200135",
+    "marketplaceFunctionsAndBrowser": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52889057918",
+    "providerDocs4Emulators": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52889057990",
+    "iosSimulatorMacos": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52889057991"
   },
   "completion": {
     "technicalPercent": 99,
@@ -105,7 +107,7 @@
     "operationalPercent": 68,
     "commercialLaunchPercent": 50,
     "weightedOverallPercent": 83,
-    "status": "arquitetura_sem_blaze_validada_473_verificacoes_pronto_para_deploy_contabo_e_iphone"
+    "status": "arquitetura_sem_blaze_4_de_4_ci_verdes_474_verificacoes_pronto_para_deploy_contabo_e_iphone"
   },
   "externalBlockers": [
     "Execução pelo Theo na VPS Contabo / Coolify (stack deploy/docker-compose.homolog.yml — sem Blaze, sem Render) + correção TLS de carajas360.grupo360tech.com.br",
