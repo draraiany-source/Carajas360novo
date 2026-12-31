@@ -1,0 +1,35 @@
+# Multi-stage Dockerfile para PWA Web do Carajás 360 (Homologação Privada — Contabo VPS / Coolify)
+# Não injeta segredos no código. Configure os build args no Coolify (APP_ENV=homolog + FIREBASE_HOMOLOG_PROJECT).
+
+FROM ghcr.io/cirruslabs/flutter:3.50.1 AS builder
+WORKDIR /app
+
+ARG APP_ENV=homolog
+ARG FIREBASE_HOMOLOG_PROJECT=""
+ARG BACKEND_MODE=contabo
+ARG API_BASE_URL=""
+ARG TRACKING_MAP_ENABLED=false
+ARG APP_CHECK_ENABLED=false
+ARG APP_CHECK_WEB_SITE_KEY=""
+
+COPY pubspec.yaml pubspec.lock ./
+RUN flutter pub get
+
+COPY . .
+RUN flutter build web --release \
+    --dart-define=APP_ENV=${APP_ENV} \
+    --dart-define=FIREBASE_HOMOLOG_PROJECT=${FIREBASE_HOMOLOG_PROJECT} \
+    --dart-define=BACKEND_MODE=${BACKEND_MODE} \
+    --dart-define=API_BASE_URL=${API_BASE_URL} \
+    --dart-define=TRACKING_MAP_ENABLED=${TRACKING_MAP_ENABLED} \
+    --dart-define=APP_CHECK_ENABLED=${APP_CHECK_ENABLED} \
+    --dart-define=APP_CHECK_WEB_SITE_KEY=${APP_CHECK_WEB_SITE_KEY}
+
+FROM nginx:1.27-alpine AS runtime
+RUN rm -rf /usr/share/nginx/html/*
+COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=builder /app/build/web /usr/share/nginx/html
+
+EXPOSE 80
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD wget -qO- http://127.0.0.1/healthz || exit 1

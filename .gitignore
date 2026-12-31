@@ -123,3 +123,5 @@ $RECYCLE.BIN/
 *.temp
 *.bak
 .cache/
+__pycache__/
+dist/

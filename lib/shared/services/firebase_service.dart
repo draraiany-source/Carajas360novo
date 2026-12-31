@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -29,10 +30,16 @@ class AuthFailure implements Exception {
 }
 
 class AuthService {
-  static final _a = FirebaseAuth.instance;
-  static User? get current => _a.currentUser;
-  static String? get uid => _a.currentUser?.uid;
-  static bool get isAuth => _a.currentUser != null;
+  static FirebaseAuth get _a => FirebaseAuth.instance;
+  static User? get current {
+    try {
+      return _a.currentUser;
+    } catch (_) {
+      return null;
+    }
+  }
+  static String? get uid => current?.uid;
+  static bool get isAuth => current != null;
 
   static Future<void> verifyPhone({
     required String phone,
@@ -254,8 +261,17 @@ class AuthService {
 }
 
 class FS {
-  static final _db = FirebaseFirestore.instance;
+  static bool get _ready => Firebase.apps.isNotEmpty;
+  static FirebaseFirestore get _db => FirebaseFirestore.instance;
   static String? get _uid => AuthService.uid;
+  static Stream<T> _safeStream<T>(Stream<T> Function() build, T fallback) {
+    if (!_ready) return Stream<T>.value(fallback);
+    try {
+      return build();
+    } catch (_) {
+      return Stream<T>.value(fallback);
+    }
+  }
 
   static Future<void> saveUser(UserModel u) async {
     final ref = _db.collection(Col.users).doc(u.id);
@@ -276,6 +292,7 @@ class FS {
     final data = u.toMap();
     if (!isNew) {
       data.remove('type');
+      data.remove('roles');
       data.remove('adminRole');
       data.remove('verified');
       data.remove('status');
@@ -292,15 +309,22 @@ class FS {
   }
 
   static Future<UserModel?> getUser([String? id]) async {
-    final d = await _db.collection(Col.users).doc(id ?? _uid).get();
+    if (!_ready) return null;
+    final target = id ?? _uid;
+    if (target == null || target.isEmpty) return null;
+    final d = await _db.collection(Col.users).doc(target).get();
     return d.exists ? UserModel.fromMap(d.id, d.data()!) : null;
   }
 
-  static Stream<UserModel?> userStream([String? id]) => _db
-      .collection(Col.users)
-      .doc(id ?? _uid)
-      .snapshots()
-      .map((s) => s.exists ? UserModel.fromMap(s.id, s.data()!) : null);
+  static Stream<UserModel?> userStream([String? id]) => _safeStream(() {
+        final target = id ?? _uid;
+        if (target == null || target.isEmpty) return Stream<UserModel?>.value(null);
+        return _db
+            .collection(Col.users)
+            .doc(target)
+            .snapshots()
+            .map((s) => s.exists ? UserModel.fromMap(s.id, s.data()!) : null);
+      }, null);
 
   static Future<void> updateUser(Map<String, dynamic> data) async {
     if (_uid == null) return;
@@ -384,17 +408,96 @@ class FS {
     }
   }
 
+  /// Envia arquivo ao armazenamento persistente privado/público na VPS Contabo (sem Firebase Storage/Blaze).
+  static Future<String?> _uploadToContaboStorage({
+    required String scope,
+    required String targetId,
+    String kind = '',
+    required Uint8List bytes,
+    required String fileName,
+  }) async {
+    final token = await AuthService.current?.getIdToken();
+    if (token == null || token.isEmpty) {
+      throw StateError('Autenticação obrigatória para enviar arquivos.');
+    }
+    final uri = Uri.parse(RuntimeConfig.resolveApiPath('/api/storage/upload'));
+    final res = await http
+        .post(
+          uri,
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer $token',
+          },
+          body: jsonEncode({
+            'scope': scope,
+            'targetId': targetId,
+            if (kind.isNotEmpty) 'kind': kind,
+            'fileName': fileName,
+            'base64': base64Encode(bytes),
+          }),
+        )
+        .timeout(const Duration(seconds: 45));
+    final body = jsonDecode(res.body);
+    if (res.statusCode != 200 || body is! Map || body['result'] is! Map) {
+      final msg = (body is Map && body['error'] is Map)
+          ? (body['error']['message']?.toString() ?? 'Falha no upload.')
+          : 'Falha no upload (${res.statusCode}).';
+      throw StateError(msg);
+    }
+    final rawUrl = body['result']['url']?.toString() ?? '';
+    if (rawUrl.isEmpty) return null;
+    if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
+      return rawUrl;
+    }
+    return RuntimeConfig.resolveApiPath(rawUrl);
+  }
+
+  /// Gera URL assinada temporária (HMAC) para leitura de mídia privada na VPS Contabo.
+  static Future<String?> signPrivateMediaUrl(String relPath, {int ttlSec = 600}) async {
+    final token = await AuthService.current?.getIdToken();
+    if (token == null || token.isEmpty) return null;
+    final uri = Uri.parse(RuntimeConfig.resolveApiPath('/api/storage/sign'));
+    final res = await http
+        .post(
+          uri,
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer $token',
+          },
+          body: jsonEncode({'path': relPath, 'ttlSec': ttlSec}),
+        )
+        .timeout(const Duration(seconds: 15));
+    if (res.statusCode != 200) return null;
+    final body = jsonDecode(res.body);
+    final rawUrl = (body is Map && body['result'] is Map)
+        ? body['result']['url']?.toString()
+        : null;
+    if (rawUrl == null || rawUrl.isEmpty) return null;
+    return rawUrl.startsWith('http') ? rawUrl : RuntimeConfig.resolveApiPath(rawUrl);
+  }
+
   // Upload de foto de perfil do usuário (Vol.3: Cadastro de
-  // Clientes). Usa bytes (putData) para funcionar no Web e no mobile.
+  // Clientes). Usa bytes (putData/base64) para funcionar no Web e no mobile.
   static Future<String?> uploadUserPhoto(Uint8List bytes, String fileName) async {
     if (_uid == null) return null;
     try {
-      final ext = _extOf(fileName);
-      final ref = FirebaseStorage.instance.ref().child(
-          'users/$_uid/photo/${DateTime.now().millisecondsSinceEpoch}.$ext');
-      await ref.putData(bytes, _metaFor(fileName));
-      final url = await ref.getDownloadURL();
-      await updateUser({'photoUrl': url});
+      final String? url;
+      if (RuntimeConfig.useSelfHostedStorage) {
+        url = await _uploadToContaboStorage(
+          scope: 'users',
+          targetId: _uid!,
+          kind: 'photo',
+          bytes: bytes,
+          fileName: fileName,
+        );
+      } else {
+        final ext = _extOf(fileName);
+        final ref = FirebaseStorage.instance.ref().child(
+            'users/$_uid/photo/${DateTime.now().millisecondsSinceEpoch}.$ext');
+        await ref.putData(bytes, _metaFor(fileName));
+        url = await ref.getDownloadURL();
+      }
+      if (url != null) await updateUser({'photoUrl': url});
       return url;
     } catch (e) {
       debugPrint('Upload de foto de perfil falhou: $e');
@@ -434,43 +537,50 @@ class FS {
   }
 
   static Stream<List<ProviderModel>> providersStream(
-      {String? category, int limit = 20}) {
-    Query q = _db
-        .collection(Col.providers)
-        .where('active', isEqualTo: true)
-        .where('verified', isEqualTo: true)
-        .orderBy('rating', descending: true)
-        .limit(limit);
-    if (category != null) q = q.where('categories', arrayContains: category);
-    return q.snapshots().map((s) => s.docs
-        .map((d) =>
-            ProviderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
-        .toList());
-  }
+      {String? category, int limit = 20}) =>
+      _safeStream(() {
+        Query q = _db
+            .collection(Col.providers)
+            .where('active', isEqualTo: true)
+            .where('verified', isEqualTo: true)
+            .orderBy('rating', descending: true)
+            .limit(limit);
+        if (category != null) q = q.where('categories', arrayContains: category);
+        return q.snapshots().map((s) => s.docs
+            .map((d) =>
+                ProviderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
+            .toList());
+      }, const <ProviderModel>[]);
 
   static Stream<ProviderModel?> providerStream(String id) {
     if (id.isEmpty) return Stream.value(null);
-    return _db.collection(Col.providers).doc(id).snapshots().map((d) {
-      final data = d.data();
-      if (!d.exists || data == null) return null;
-      return ProviderModel.fromMap(d.id, data);
-    });
+    return _safeStream(
+      () => _db.collection(Col.providers).doc(id).snapshots().map((d) {
+        final data = d.data();
+        if (!d.exists || data == null) return null;
+        return ProviderModel.fromMap(d.id, data);
+      }),
+      null,
+    );
   }
 
   static Stream<List<ReviewModel>> reviewsForProvider(String providerId) {
     if (providerId.isEmpty) return Stream.value(const []);
-    return _db
-        .collection(Col.reviews)
-        .where('providerId', isEqualTo: providerId)
-        .limit(30)
-        .snapshots()
-        .map((s) {
-      final list = s.docs
-          .map((d) => ReviewModel.fromMap(d.id, d.data()))
-          .toList();
-      list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-      return list;
-    });
+    return _safeStream(
+      () => _db
+          .collection(Col.reviews)
+          .where('providerId', isEqualTo: providerId)
+          .limit(30)
+          .snapshots()
+          .map((s) {
+        final list = s.docs
+            .map((d) => ReviewModel.fromMap(d.id, d.data()))
+            .toList();
+        list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+        return list;
+      }),
+      const <ReviewModel>[],
+    );
   }
 
   // Cria o perfil de prestador (coleção providers) vinculado ao usuário
@@ -490,6 +600,9 @@ class FS {
     List<String> certificates = const [],
     List<String> serviceAreas = const [],
   }) async {
+    if (documentUrl != null || selfieUrl != null || certificates.isNotEmpty) {
+      throw StateError('Use o envio privado de documentos.');
+    }
     await _db.collection(Col.providers).doc(userId).set({
       'userId': userId,
       'name': name,
@@ -498,9 +611,6 @@ class FS {
       'modalities': modalities,
       'minPrice': minPrice,
       'photoUrl': photoUrl,
-      'documentUrl': documentUrl,
-      'selfieUrl': selfieUrl,
-      'certificates': certificates,
       'serviceAreas': serviceAreas,
       'rating': 0.0,
       'totalReviews': 0,
@@ -510,31 +620,65 @@ class FS {
     }, SetOptions(merge: true));
   }
 
-  static Future<void> approveProvider(String id) => _db
-      .collection(Col.providers)
-      .doc(id)
-      .update({'verified': true, 'active': true});
-
-  // Atualiza os documentos de validação enviados no onboarding do
-  // prestador (foto, RG/CNH, selfie, certificados, áreas atendidas).
-  static Future<void> updateProviderDocuments({
+  static Future<void> submitProviderDocuments({
+    required Uint8List document,
+    required Uint8List selfie,
     String? photoUrl,
-    String? documentUrl,
-    String? selfieUrl,
     List<String> certificates = const [],
     List<String> serviceAreas = const [],
   }) async {
-    if (_uid == null) return;
-    await _db.collection(Col.providers).doc(_uid).set({
-      if (photoUrl != null) 'photoUrl': photoUrl,
-      if (documentUrl != null) 'documentUrl': documentUrl,
-      if (selfieUrl != null) 'selfieUrl': selfieUrl,
-      if (certificates.isNotEmpty) 'certificates': certificates,
-      if (serviceAreas.isNotEmpty) 'serviceAreas': serviceAreas,
-    }, SetOptions(merge: true));
+    if (_uid == null) throw StateError('Login obrigatório.');
+    if (photoUrl != null || serviceAreas.isNotEmpty) {
+      await _db.collection(Col.providers).doc(_uid).update({
+        if (photoUrl != null) 'photoUrl': photoUrl,
+        if (serviceAreas.isNotEmpty) 'serviceAreas': serviceAreas,
+      });
+    }
+    await CloudFn.call('submitProviderDocuments', {
+      'documentBase64': base64Encode(document),
+      'selfieBase64': base64Encode(selfie),
+      'certificates': certificates,
+    });
   }
 
-  static Future<String> createOrder(Map<String, dynamic> data) async {
+  static Future<Map<String, dynamic>?> providerDocuments(String providerId) async {
+    final snap = await _db.collection('providerDocuments').doc(providerId).get();
+    return snap.data();
+  }
+
+  static Future<Uint8List> readProviderDocument(
+      String providerId, String submissionId, String kind, String path) async {
+    if (!['document', 'selfie'].contains(kind) ||
+        !['jpg', 'png', 'webp'].any((ext) =>
+            path == 'provider-private/$providerId/$submissionId/$kind.$ext')) {
+      throw StateError('Arquivo inválido.');
+    }
+    final result = await CloudFn.call('readProviderDocument', {
+      'providerId': providerId, 'submissionId': submissionId, 'kind': kind,
+    });
+    final encoded = result['base64'];
+    if (encoded is! String || encoded.length > 3333336) {
+      throw StateError('Arquivo inválido.');
+    }
+    final data = base64Decode(encoded);
+    if (data.isEmpty || data.length > 2500000) throw StateError('Arquivo indisponível.');
+    return data;
+  }
+
+  static Future<void> reviewProviderDocuments(String providerId,
+      String submissionId, String decision, {String reason = ''}) async {
+    await CloudFn.call('reviewProviderDocuments', {
+      'providerId': providerId,
+      'submissionId': submissionId,
+      'decision': decision,
+      'reason': reason,
+    });
+  }
+
+  static Future<String> createOrder(
+    Map<String, dynamic> data, {
+    String? clientRequestId,
+  }) async {
     final sanitized = Map<String, dynamic>.from(data);
     for (final k in OrderPolicy.sensitiveFields) {
       if (k != 'providerId' && k != 'price') sanitized.remove(k);
@@ -544,15 +688,33 @@ class FS {
     sanitized.remove('providerAmount');
     sanitized.remove('transactionId');
     sanitized.remove('cashbackGranted');
-    final doc = await _db.collection(Col.orders).add({
+    final cleanKey = clientRequestId
+        ?.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '')
+        .trim();
+    final payload = <String, dynamic>{
       ...sanitized,
       'clientId': _uid,
       'status': 'pending',
       'paymentStatus': 'unpaid',
       'payoutProcessed': false,
-      'payoutStatus': 'none',
-      'createdAt': FieldValue.serverTimestamp()
-    });
+      if (cleanKey != null && cleanKey.isNotEmpty) 'clientRequestId': cleanKey,
+      'createdAt': FieldValue.serverTimestamp(),
+    };
+    if (cleanKey != null && cleanKey.isNotEmpty && _uid != null) {
+      final deterministicId = 'req_${_uid}_$cleanKey';
+      final ref = _db.collection(Col.orders).doc(deterministicId);
+      try {
+        final existing = await ref.get();
+        if (existing.exists && existing.data()?['clientId'] == _uid) {
+          return existing.id;
+        }
+      } catch (_) {
+        // Documento ainda não existe ou leitura inicial bloqueada antes do create.
+      }
+      await ref.set(payload);
+      return deterministicId;
+    }
+    final doc = await _db.collection(Col.orders).add(payload);
     return doc.id;
   }
 
@@ -580,28 +742,32 @@ class FS {
     }
   }
 
-  static Stream<List<OrderModel>> myOrdersStream() => _db
-      .collection(Col.orders)
-      .where('clientId', isEqualTo: _uid)
-      .orderBy('createdAt', descending: true)
-      .snapshots()
-      .map((s) =>
-          s.docs.map((d) => OrderModel.fromMap(d.id, d.data())).toList());
+  static Stream<List<OrderModel>> myOrdersStream() => _safeStream(() {
+        final uid = _uid;
+        if (uid == null) return Stream.value(const <OrderModel>[]);
+        return _db
+            .collection(Col.orders)
+            .where('clientId', isEqualTo: uid)
+            .orderBy('createdAt', descending: true)
+            .snapshots()
+            .map((s) =>
+                s.docs.map((d) => OrderModel.fromMap(d.id, d.data())).toList());
+      }, const <OrderModel>[]);
 
   // ── Pedidos do lado do Prestador (Vol.3: Perfil do Profissional) ─
   // Pedidos endereçados diretamente a este prestador (providerId == uid).
   /// Perfil de prestador do usuário logado (null se não for prestador).
-  static Stream<ProviderModel?> myProviderStream() {
-    if (_uid == null) return Stream.value(null);
-    return _db
-        .collection(Col.providers)
-        .where('userId', isEqualTo: _uid)
-        .limit(1)
-        .snapshots()
-        .map((s) => s.docs.isEmpty
-            ? null
-            : ProviderModel.fromMap(s.docs.first.id, s.docs.first.data()));
-  }
+  static Stream<ProviderModel?> myProviderStream() => _safeStream(() {
+        if (_uid == null) return Stream.value(null);
+        return _db
+            .collection(Col.providers)
+            .where('userId', isEqualTo: _uid)
+            .limit(1)
+            .snapshots()
+            .map((s) => s.docs.isEmpty
+                ? null
+                : ProviderModel.fromMap(s.docs.first.id, s.docs.first.data()));
+      }, null);
 
   /// Liga/desliga o prestador. Offline (active=false) sai da busca
   /// imediatamente, pois providersStream filtra por active == true.
@@ -609,18 +775,22 @@ class FS {
       _db.collection(Col.providers).doc(providerId).update({'active': online});
 
   static Stream<List<OrderModel>> providerOrdersStream(
-      {List<OrderStatus>? statuses}) {
-    Query q = _db
-        .collection(Col.orders)
-        .where('providerId', isEqualTo: _uid)
-        .orderBy('createdAt', descending: true);
-    if (statuses != null && statuses.isNotEmpty) {
-      q = q.where('status', whereIn: statuses.map((s) => s.name).toList());
-    }
-    return q.snapshots().map((s) => s.docs
-        .map((d) => OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
-        .toList());
-  }
+      {List<OrderStatus>? statuses}) =>
+      _safeStream(() {
+        final uid = _uid;
+        if (uid == null) return Stream.value(const <OrderModel>[]);
+        Query q = _db
+            .collection(Col.orders)
+            .where('providerId', isEqualTo: uid)
+            .orderBy('createdAt', descending: true);
+        if (statuses != null && statuses.isNotEmpty) {
+          q = q.where('status', whereIn: statuses.map((s) => s.name).toList());
+        }
+        return q.snapshots().map((s) => s.docs
+            .map((d) =>
+                OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
+            .toList());
+      }, const <OrderModel>[]);
 
   static Future<void> acceptOrder(String orderId, {double? price}) async {
     await _transition(orderId, 'accept', extra: {
@@ -641,7 +811,11 @@ class FS {
   }
 
   static Future<String> getOrCreateRoom(String otherUserId) async {
-    final ids = [_uid ?? 'me', otherUserId]..sort();
+    final me = _uid;
+    if (me == null || otherUserId.isEmpty || otherUserId == me) {
+      throw StateError('Conversa exige dois usuários distintos e login.');
+    }
+    final ids = [me, otherUserId]..sort();
     final id = ids.join('_');
     await _db.collection(Col.chatRooms).doc(id).set(
         {'participants': ids, 'createdAt': FieldValue.serverTimestamp()},
@@ -712,6 +886,14 @@ class FS {
       Uint8List bytes, String fileName, String roomId) async {
     if (_uid == null) return null;
     try {
+      if (RuntimeConfig.useSelfHostedStorage) {
+        return await _uploadToContaboStorage(
+          scope: 'chat_media',
+          targetId: roomId,
+          bytes: bytes,
+          fileName: fileName,
+        );
+      }
       final ext = _extOf(fileName);
       final ref = FirebaseStorage.instance.ref().child(
           'chat_media/$roomId/${DateTime.now().millisecondsSinceEpoch}.$ext');
@@ -723,14 +905,22 @@ class FS {
     }
   }
 
-  // Upload de documentos do cadastro de prestador (foto de perfil,
-  // documento de identidade, selfie de validação, certificados —
-  // Vol.3: Cadastro de Profissionais). O campo `kind` organiza os
-  // arquivos em subpastas dentro de providers/{uid}/.
+  // Upload de foto pública do prestador (documentos de identidade usam
+  // exclusivamente submitProviderDocuments com isolamento privado).
   static Future<String?> uploadProviderFile(
       Uint8List bytes, String fileName, String kind) async {
     if (_uid == null) return null;
     try {
+      if (kind != 'photo') throw StateError('Envie documentos pelo fluxo privado.');
+      if (RuntimeConfig.useSelfHostedStorage) {
+        return await _uploadToContaboStorage(
+          scope: 'providers',
+          targetId: _uid!,
+          kind: kind,
+          bytes: bytes,
+          fileName: fileName,
+        );
+      }
       final ext = _extOf(fileName);
       final ref = FirebaseStorage.instance.ref().child(
           'providers/$_uid/$kind/${DateTime.now().millisecondsSinceEpoch}.$ext');
@@ -770,20 +960,29 @@ class FS {
     await batch.commit();
   }
 
-  static Stream<WalletModel?> walletStream() => _db
-      .collection(Col.wallets)
-      .doc(_uid)
-      .snapshots()
-      .map((s) => s.exists ? WalletModel.fromMap(s.data()!) : null);
+  static Stream<WalletModel?> walletStream() => _safeStream(() {
+        final uid = _uid;
+        if (uid == null) return Stream<WalletModel?>.value(null);
+        return _db
+            .collection(Col.wallets)
+            .doc(uid)
+            .snapshots()
+            .map((s) => s.exists ? WalletModel.fromMap(s.data()!) : null);
+      }, null);
 
-  static Stream<List<TransactionModel>> txStream() => _db
-      .collection(Col.transactions)
-      .where('userId', isEqualTo: _uid)
-      .orderBy('createdAt', descending: true)
-      .limit(30)
-      .snapshots()
-      .map((s) =>
-          s.docs.map((d) => TransactionModel.fromMap(d.id, d.data())).toList());
+  static Stream<List<TransactionModel>> txStream() => _safeStream(() {
+        final uid = _uid;
+        if (uid == null) return Stream.value(const <TransactionModel>[]);
+        return _db
+            .collection(Col.transactions)
+            .where('userId', isEqualTo: uid)
+            .orderBy('createdAt', descending: true)
+            .limit(30)
+            .snapshots()
+            .map((s) => s.docs
+                .map((d) => TransactionModel.fromMap(d.id, d.data()))
+                .toList());
+      }, const <TransactionModel>[]);
 
   static Future<bool> credit(double amount, String desc, String icon) async {
     // Crédito livre pelo client foi removido (fraude). Use recarga PIX
@@ -894,17 +1093,38 @@ class FS {
     }
   }
 
-  static Stream<List<NotifModel>> notifStream() => _db
-      .collection(Col.notifications)
-      .where('userId', isEqualTo: _uid)
-      .orderBy('createdAt', descending: true)
-      .limit(50)
-      .snapshots()
-      .map((s) =>
-          s.docs.map((d) => NotifModel.fromMap(d.id, d.data())).toList());
+  static Stream<List<NotifModel>> notifStream() => _safeStream(() {
+        final uid = _uid;
+        if (uid == null) return Stream.value(const <NotifModel>[]);
+        return _db
+            .collection(Col.notifications)
+            .where('userId', isEqualTo: uid)
+            .orderBy('createdAt', descending: true)
+            .limit(50)
+            .snapshots()
+            .map((s) =>
+                s.docs.map((d) => NotifModel.fromMap(d.id, d.data())).toList());
+      }, const <NotifModel>[]);
 
   static Future<void> markNotifRead(String id) =>
       _db.collection(Col.notifications).doc(id).update({'read': true});
+
+  static Future<void> markAllNotifsRead() async {
+    final uid = _uid;
+    if (uid == null) return;
+    final unread = await _db
+        .collection(Col.notifications)
+        .where('userId', isEqualTo: uid)
+        .where('read', isEqualTo: false)
+        .limit(50)
+        .get();
+    if (unread.docs.isEmpty) return;
+    final batch = _db.batch();
+    for (final doc in unread.docs) {
+      batch.update(doc.reference, {'read': true});
+    }
+    await batch.commit();
+  }
 
   static Future<CouponModel?> validateCoupon(String code) async {
     final q = await _db
@@ -918,14 +1138,18 @@ class FS {
     return c.isValid ? c : null;
   }
 
+  @Deprecated('Use deliveryTracking com orderId autenticado.')
   static Stream<Map<String, dynamic>?> gpsStream(String id) =>
-      _db.collection(Col.deliveries).doc(id).snapshots().map((s) => s.data());
+      Stream.error(StateError('Rastreamento legado bloqueado; vincule o pedido autorizado.'));
+
+  static Future<Map<String, dynamic>> deliveryTracking(String orderId, {String? deliveryId}) =>
+      CloudFn.call('getDeliveryTracking', {'orderId': orderId, if (deliveryId != null) 'deliveryId': deliveryId});
 
   static Future<String> createAppointment(Map<String, dynamic> data) async {
     final doc = await _db.collection(Col.appointments).add({
       ...data,
       'clientId': _uid,
-      'status': data['status'] == 'requested' ? 'requested' : 'scheduled',
+      'status': 'requested',
       'createdAt': FieldValue.serverTimestamp()
     });
     return doc.id;
@@ -943,18 +1167,31 @@ class FS {
         .map((s) => s.docs.map((d) => {'id': d.id, ...d.data()}).toList());
   }
 
-  static Future<void> cancelAppointment(String id) =>
-      _db.collection(Col.appointments).doc(id).update({'status': 'cancelled'});
+  static Future<void> cancelAppointment(String id) async {
+    final result = await CloudFn.call('cancelarAgendamento',
+        {'appointmentId': id, 'confirmed': true});
+    if (result['ok'] != true) {
+      throw CloudCallException(result['message']?.toString() ?? 'Não foi possível cancelar');
+    }
+  }
 
-  static Future<String> createCartOrder(Map<String, dynamic> data) async {
-    final doc = await _db.collection(Col.orders).add({
-      ...data,
-      'clientId': _uid,
-      'type': 'marketplace',
-      'status': 'pending',
-      'createdAt': FieldValue.serverTimestamp()
-    });
-    return doc.id;
+  /// Últimos 100 pedidos de marketplace do comprador ou de uma loja própria.
+  static Stream<List<Map<String, dynamic>>> marketplaceOrdersStream({String? storeId}) {
+    final uid = _uid;
+    if (uid == null) return Stream.error(StateError('Entre na sua conta.'));
+    Query<Map<String, dynamic>> query = _db.collection(Col.orders)
+        .where(storeId == null ? 'clientId' : 'providerId', isEqualTo: uid)
+        .where('type', isEqualTo: 'marketplace');
+    if (storeId != null) query = query.where('storeId', isEqualTo: storeId);
+    return query.orderBy('createdAt', descending: true).limit(100).snapshots()
+        .map((s) => s.docs.map((d) => {...d.data(), 'id': d.id}).toList());
+  }
+
+  static Future<Map<String, dynamic>> marketplaceOrderAction(String id, String action) =>
+      _transition(id, action, extra: {'reason': 'Cancelamento de reserva marketplace'});
+
+  static Future<Map<String, dynamic>> createCartOrder(Map<String, dynamic> data) async {
+    return CloudFn.call('createMarketplaceOrder', data);
   }
 
   static Future<void> createSupportTicket(String subject, String message) =>
@@ -969,10 +1206,40 @@ class FS {
       });
 
   // ── Companies (Vol.5: coleção companies) ──────────────────────
+  static const List<String> _protectedCompanyFields = [
+    'verified',
+    'plan',
+    'ownerId',
+    'active',
+    'teamSize',
+    'createdAt',
+  ];
+
+  /// Sanitiza atualizações parciais do titular sem perder dados existentes da empresa.
+  static Map<String, dynamic> sanitizeCompanyProfilePatch(
+      Map<String, dynamic> patch) {
+    final safe = Map<String, dynamic>.from(patch);
+    for (final field in _protectedCompanyFields) {
+      safe.remove(field);
+    }
+    return safe;
+  }
+
   static Future<void> saveCompany(CompanyModel c) => _db
       .collection(Col.companies)
       .doc(c.id)
       .set(c.toMap(), SetOptions(merge: true));
+
+  /// Atualização parcial segura (merge/update): preserva CNPJ, status, equipe e histórico.
+  static Future<void> updateCompanyProfile(
+      String companyId, Map<String, dynamic> patch) async {
+    final safe = sanitizeCompanyProfilePatch(patch);
+    if (safe.isEmpty) return;
+    await _db.collection(Col.companies).doc(companyId).update({
+      ...safe,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+  }
 
   static Future<CompanyModel?> getCompanyByOwner(String ownerId) async {
     final q = await _db
@@ -984,11 +1251,77 @@ class FS {
     return CompanyModel.fromMap(q.docs.first.id, q.docs.first.data());
   }
 
-  static Stream<CompanyModel?> companyStream(String id) => _db
+  static Stream<CompanyModel?> companyByOwnerStream(String ownerId) =>
+      _safeStream(
+        () => _db
+            .collection(Col.companies)
+            .where('ownerId', isEqualTo: ownerId)
+            .limit(1)
+            .snapshots()
+            .map((q) => q.docs.isEmpty
+                ? null
+                : CompanyModel.fromMap(q.docs.first.id, q.docs.first.data())),
+        null,
+      );
+
+  static Stream<CompanyModel?> companyStream(String id) => _safeStream(
+        () => _db
+            .collection(Col.companies)
+            .doc(id)
+            .snapshots()
+            .map((s) => s.exists ? CompanyModel.fromMap(s.id, s.data()!) : null),
+        null,
+      );
+
+  static Stream<QuerySnapshot> adminCompaniesStream({int limit = 100}) => _db
       .collection(Col.companies)
-      .doc(id)
-      .snapshots()
-      .map((s) => s.exists ? CompanyModel.fromMap(s.id, s.data()!) : null);
+      .limit(limit)
+      .snapshots();
+
+  /// Edição administrativa de status/plano da empresa usando update parcial — nunca apaga dados existentes.
+  static Future<void> adminUpdateCompanyStatus(
+    String companyId, {
+    bool? active,
+    bool? verified,
+    String? plan,
+    String? adminName,
+  }) async {
+    final patch = <String, dynamic>{
+      if (active != null) 'active': active,
+      if (verified != null) 'verified': verified,
+      if (plan != null) 'plan': plan,
+      'updatedAt': FieldValue.serverTimestamp(),
+    };
+    if (patch.length <= 1) return;
+    await _db.collection(Col.companies).doc(companyId).update(patch);
+    await logAdminAction(
+      'Atualizou status/plano da empresa',
+      target: companyId,
+      adminName: adminName,
+      details: {
+        if (active != null) 'active': active,
+        if (verified != null) 'verified': verified,
+        if (plan != null) 'plan': plan,
+      },
+    );
+  }
+
+  static Stream<Map<String, dynamic>> featureFlagsStream() => _safeStream(
+        () => _db
+            .collection('config')
+            .doc('featureFlags')
+            .snapshots()
+            .map((d) => d.data() ?? const <String, dynamic>{}),
+        const <String, dynamic>{},
+      );
+
+  static Future<Map<String, dynamic>> updateFeatureFlags(
+      Map<String, bool> flags) {
+    return CloudFn.call('atualizarFeatureFlags', {
+      'flags': flags,
+      'confirmed': true,
+    });
+  }
 
   // ── Equipe da empresa (Vol.15: Empresas — Funcionários) ────────
   static Future<void> addEmployee(
@@ -1061,8 +1394,12 @@ class FS {
     if (store.id.isEmpty) {
       final doc = await _db
           .collection(Col.stores)
-          .add({...data, 'createdAt': FieldValue.serverTimestamp()});
+          .add({...data, 'verified': false, 'rating': 0, 'totalReviews': 0,
+          'totalProducts': 0, 'active': true, 'createdAt': FieldValue.serverTimestamp()});
       return doc.id;
+    }
+    for (final key in ['verified', 'rating', 'totalReviews', 'totalProducts', 'active']) {
+      data.remove(key);
     }
     await _db
         .collection(Col.stores)
@@ -1084,20 +1421,33 @@ class FS {
             : StoreModel.fromMap(s.docs.first.id, s.docs.first.data()));
   }
 
-  /// Envia logo ou banner da loja para o Storage e grava a URL.
+  /// Envia logo ou banner da loja para o Storage Contabo (ou emulador local) e grava a URL.
   /// [kind] deve ser 'logo' ou 'banner'.
   static Future<String?> uploadStoreImage(
       String storeId, Uint8List bytes, String fileName, String kind) async {
     if (_uid == null) return null;
     try {
-      final ext = _extOf(fileName);
-      final ref = FirebaseStorage.instance.ref().child(
-          'stores/$storeId/$kind/${DateTime.now().millisecondsSinceEpoch}.$ext');
-      await ref.putData(bytes, _metaFor(fileName));
-      final url = await ref.getDownloadURL();
-      await _db.collection(Col.stores).doc(storeId).set(
-          {kind == 'logo' ? 'logoUrl' : 'bannerUrl': url},
-          SetOptions(merge: true));
+      final String? url;
+      if (RuntimeConfig.useSelfHostedStorage) {
+        url = await _uploadToContaboStorage(
+          scope: 'stores',
+          targetId: storeId,
+          kind: kind,
+          bytes: bytes,
+          fileName: fileName,
+        );
+      } else {
+        final ext = _extOf(fileName);
+        final ref = FirebaseStorage.instance.ref().child(
+            'stores/$storeId/$kind/${DateTime.now().millisecondsSinceEpoch}.$ext');
+        await ref.putData(bytes, _metaFor(fileName));
+        url = await ref.getDownloadURL();
+      }
+      if (url != null) {
+        await _db.collection(Col.stores).doc(storeId).set(
+            {kind == 'logo' ? 'logoUrl' : 'bannerUrl': url},
+            SetOptions(merge: true));
+      }
       return url;
     } catch (e) {
       debugPrint('Upload de imagem da loja falhou: $e');
@@ -1131,16 +1481,18 @@ class FS {
 
   /// Anúncios ativos, opcionalmente filtrados por tipo e categoria.
   static Stream<List<RentalModel>> rentalsStream(
-      {RentalKind? kind, String? category}) {
-    Query<Map<String, dynamic>> q =
-        _db.collection(Col.rentals).where('active', isEqualTo: true);
-    if (kind != null)
-      q = q.where('kind',
-          isEqualTo: kind == RentalKind.machine ? 'machine' : 'vehicle');
-    if (category != null) q = q.where('category', isEqualTo: category);
-    return q.snapshots().map(
-        (s) => s.docs.map((d) => RentalModel.fromMap(d.id, d.data())).toList());
-  }
+      {RentalKind? kind, String? category}) =>
+      _safeStream(() {
+        Query<Map<String, dynamic>> q =
+            _db.collection(Col.rentals).where('active', isEqualTo: true);
+        if (kind != null) {
+          q = q.where('kind',
+              isEqualTo: kind == RentalKind.machine ? 'machine' : 'vehicle');
+        }
+        if (category != null) q = q.where('category', isEqualTo: category);
+        return q.snapshots().map((s) =>
+            s.docs.map((d) => RentalModel.fromMap(d.id, d.data())).toList());
+      }, const <RentalModel>[]);
 
   /// Anúncios do próprio usuário (para gerenciar).
   static Stream<List<RentalModel>> myRentalsStream() {
@@ -1213,6 +1565,14 @@ class FS {
       String rentalId, Uint8List bytes, String fileName) async {
     if (_uid == null) return null;
     try {
+      if (RuntimeConfig.useSelfHostedStorage) {
+        return await _uploadToContaboStorage(
+          scope: 'rentals',
+          targetId: rentalId,
+          bytes: bytes,
+          fileName: fileName,
+        );
+      }
       final ext = _extOf(fileName);
       final ref = FirebaseStorage.instance.ref().child(
           'rentals/$rentalId/${DateTime.now().millisecondsSinceEpoch}.$ext');
@@ -1224,56 +1584,42 @@ class FS {
     }
   }
 
-  static Stream<List<StoreModel>> storesStream({String? category}) {
-    Query<Map<String, dynamic>> q =
-        _db.collection(Col.stores).where('active', isEqualTo: true);
-    if (category != null) q = q.where('categories', arrayContains: category);
-    return q.snapshots().map(
-        (s) => s.docs.map((d) => StoreModel.fromMap(d.id, d.data())).toList());
-  }
+  static Stream<List<StoreModel>> storesStream({String? category}) =>
+      _safeStream(() {
+        Query<Map<String, dynamic>> q =
+            _db.collection(Col.stores).where('active', isEqualTo: true);
+        if (category != null) q = q.where('categories', arrayContains: category);
+        return q.snapshots().map((s) =>
+            s.docs.map((d) => StoreModel.fromMap(d.id, d.data())).toList());
+      }, const <StoreModel>[]);
 
-  static Future<String?> saveProduct(ProductModel p) async {
-    if (_uid == null) return null;
-    if (p.id.isEmpty) {
-      final doc = await _db
-          .collection(Col.products)
-          .add({...p.toMap(), 'createdAt': FieldValue.serverTimestamp()});
-      await _db
-          .collection(Col.stores)
-          .doc(p.storeId)
-          .update({'totalProducts': FieldValue.increment(1)});
-      return doc.id;
-    }
-    await _db
-        .collection(Col.products)
-        .doc(p.id)
-        .set(p.toMap(), SetOptions(merge: true));
-    return p.id;
+  static Future<String?> saveProduct(ProductModel p, {int? expectedStock}) async {
+    if (_uid == null) throw StateError('Login obrigatório');
+    final result = await CloudFn.call('saveMarketplaceProduct', {
+      ...p.toMap(), 'productId': p.id, 'expectedStock': expectedStock,
+    });
+    return result['productId'] as String?;
   }
 
   static Future<void> removeProduct(String productId, String storeId) async {
-    await _db.collection(Col.products).doc(productId).delete();
-    await _db
-        .collection(Col.stores)
-        .doc(storeId)
-        .update({'totalProducts': FieldValue.increment(-1)});
+    await CloudFn.call('archiveMarketplaceProduct', {'productId': productId, 'storeId': storeId});
   }
 
-  /// Baixa o estoque após a venda (usado ao concluir o pedido).
-  static Future<void> decrementStock(String productId, int qty) => _db
-      .collection(Col.products)
-      .doc(productId)
-      .update({'stock': FieldValue.increment(-qty)});
+  /// Reservas e baixas de estoque pertencem ao backend transacional.
+  static Future<void> decrementStock(String productId, int qty) async {
+    throw StateError('Use a reserva de estoque do marketplace.');
+  }
 
   static Stream<List<ProductModel>> productsStream(
-      {String? storeId, String? category}) {
-    Query<Map<String, dynamic>> q =
-        _db.collection(Col.products).where('active', isEqualTo: true);
-    if (storeId != null) q = q.where('storeId', isEqualTo: storeId);
-    if (category != null) q = q.where('category', isEqualTo: category);
-    return q.snapshots().map((s) =>
-        s.docs.map((d) => ProductModel.fromMap(d.id, d.data())).toList());
-  }
+      {String? storeId, String? category}) =>
+      _safeStream(() {
+        Query<Map<String, dynamic>> q =
+            _db.collection(Col.products).where('active', isEqualTo: true);
+        if (storeId != null) q = q.where('storeId', isEqualTo: storeId);
+        if (category != null) q = q.where('category', isEqualTo: category);
+        return q.snapshots().map((s) =>
+            s.docs.map((d) => ProductModel.fromMap(d.id, d.data())).toList());
+      }, const <ProductModel>[]);
 
   static Stream<List<BranchModel>> branchesStream(String companyId) => _db
       .collection(Col.branches)
@@ -1484,13 +1830,16 @@ class FS {
 
   static Future<void> deleteBanner(String id) =>
       _db.collection(Col.banners).doc(id).delete();
-  static Stream<List<BannerModel>> bannersStream() => _db
-      .collection(Col.banners)
-      .where('active', isEqualTo: true)
-      .orderBy('order')
-      .snapshots()
-      .map((s) =>
-          s.docs.map((d) => BannerModel.fromMap(d.id, d.data())).toList());
+  static Stream<List<BannerModel>> bannersStream() => _safeStream(
+        () => _db
+            .collection(Col.banners)
+            .where('active', isEqualTo: true)
+            .orderBy('order')
+            .snapshots()
+            .map((s) =>
+                s.docs.map((d) => BannerModel.fromMap(d.id, d.data())).toList()),
+        const <BannerModel>[],
+      );
   static Stream<QuerySnapshot> adminBannersStream() =>
       _db.collection(Col.banners).orderBy('order').snapshots();
 
@@ -1585,15 +1934,25 @@ class FS {
   // Documento único em config/platform. Lido pelo app inteiro (ex.:
   // AppConst.commission é o valor padrão de fallback caso este
   // documento ainda não exista) e editável apenas pelo admin.
-  static Stream<Map<String, dynamic>> platformConfigStream() =>
-      _db.collection('config').doc('platform').snapshots().map((d) =>
-          d.data() ??
-          {
-            'commissionRate': AppConst.commission,
-            'maintenanceMode': false,
-            'supportEmail': 'suporte@servicoconecta.com.br',
-            'supportPhone': '(11) 4000-0000'
-          });
+  static const Map<String, dynamic> _defaultPlatformConfig = {
+    'commissionRate': AppConst.commission,
+    'cashbackRate': 0.02,
+    'regionalAdsEnabled': true,
+    'featuredSlotsLimit': 6,
+    'adApprovalRequired': true,
+    'maintenanceMode': false,
+    'supportEmail': 'suporte@grupo360tech.com.br',
+    'supportPhone': '',
+  };
+
+  static Stream<Map<String, dynamic>> platformConfigStream() => _safeStream(
+        () => _db
+            .collection('config')
+            .doc('platform')
+            .snapshots()
+            .map((d) => {..._defaultPlatformConfig, ...?d.data()}),
+        _defaultPlatformConfig,
+      );
 
   static Future<void> updatePlatformConfig(Map<String, dynamic> data,
       {String? adminName}) async {
@@ -1602,6 +1961,47 @@ class FS {
         SetOptions(merge: true));
     await logAdminAction('Atualizou configurações da plataforma',
         target: 'platform', adminName: adminName, details: data);
+  }
+
+  /// Modalidades comerciais configuráveis em `config/commercialPlans` (sem preços definitivos).
+  static Stream<Map<String, dynamic>> commercialPlansStream() => _safeStream(
+        () => _db
+            .collection('config')
+            .doc('commercialPlans')
+            .snapshots()
+            .map((d) => d.data() ?? const <String, dynamic>{}),
+        const <String, dynamic>{},
+      );
+
+  static Future<void> saveCommercialPlan(
+    String planId,
+    Map<String, dynamic> spec, {
+    String? adminName,
+  }) async {
+    final clean = <String, dynamic>{
+      'name': (spec['name'] ?? '').toString().trim(),
+      'badge': (spec['badge'] ?? '').toString().trim(),
+      'summary': (spec['summary'] ?? '').toString().trim(),
+      'features': (spec['features'] is List)
+          ? (spec['features'] as List)
+              .map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty)
+              .toList()
+          : const <String>[],
+      'highlight': spec['highlight'] == true,
+      'pricingMode': 'sob_consulta',
+    };
+    await _db.collection('config').doc('commercialPlans').set({
+      'plans': {planId: clean},
+      'pricingLocked': true,
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+    await logAdminAction(
+      'Atualizou modalidade comercial',
+      target: planId,
+      adminName: adminName,
+      details: {'name': clean['name'], 'highlight': clean['highlight']},
+    );
   }
 
   static Stream<List<AuditLogModel>> auditLogStream({int limit = 100}) => _db
@@ -1699,16 +2099,20 @@ class FS {
   }
 
   // ── Histórico de pedidos do cliente (Vol.3: Perfil do Cliente) ──
-  static Stream<List<OrderModel>> orderHistoryStream({OrderStatus? status}) {
-    Query q = _db
-        .collection(Col.orders)
-        .where('clientId', isEqualTo: _uid)
-        .orderBy('createdAt', descending: true);
-    if (status != null) q = q.where('status', isEqualTo: status.name);
-    return q.snapshots().map((s) => s.docs
-        .map((d) => OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
-        .toList());
-  }
+  static Stream<List<OrderModel>> orderHistoryStream({OrderStatus? status}) =>
+      _safeStream(() {
+        final uid = _uid;
+        if (uid == null) return Stream.value(const <OrderModel>[]);
+        Query q = _db
+            .collection(Col.orders)
+            .where('clientId', isEqualTo: uid)
+            .orderBy('createdAt', descending: true);
+        if (status != null) q = q.where('status', isEqualTo: status.name);
+        return q.snapshots().map((s) => s.docs
+            .map((d) =>
+                OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
+            .toList());
+      }, const <OrderModel>[]);
 
   // Cashback = 2% — taxa aplicada na Cloud Function walletOp.
   static Future<void> grantCashback(String orderId) async {
@@ -1779,28 +2183,29 @@ class FS {
   static Stream<List<ResolveRequest>> resolveOpportunitiesStream({
     String? category,
     String? city,
-  }) {
-    Query<Map<String, dynamic>> q = _db
-        .collection(Col.resolveRequests)
-        .where('status', isEqualTo: 'open')
-        .orderBy('createdAt', descending: true)
-        .limit(40);
-    if (category != null) {
-      q = q.where('category', isEqualTo: category);
-    }
-    return q.snapshots().map((s) {
-      var list = s.docs
-          .map((d) => ResolveRequest.fromMap(d.id, d.data()))
-          .toList();
-      if (city != null && city.isNotEmpty) {
-        final c = city.toLowerCase();
-        list = list
-            .where((r) => r.city.toLowerCase().contains(c))
-            .toList();
-      }
-      return list;
-    });
-  }
+  }) =>
+      _safeStream(() {
+        Query<Map<String, dynamic>> q = _db
+            .collection(Col.resolveRequests)
+            .where('status', isEqualTo: 'open')
+            .orderBy('createdAt', descending: true)
+            .limit(40);
+        if (category != null) {
+          q = q.where('category', isEqualTo: category);
+        }
+        return q.snapshots().map((s) {
+          var list = s.docs
+              .map((d) => ResolveRequest.fromMap(d.id, d.data()))
+              .toList();
+          if (city != null && city.isNotEmpty) {
+            final c = city.toLowerCase();
+            list = list
+                .where((r) => r.city.toLowerCase().contains(c))
+                .toList();
+          }
+          return list;
+        });
+      }, const <ResolveRequest>[]);
 
   static Future<String> submitResolveProposal({
     required String requestId,
@@ -1921,14 +2326,18 @@ class FS {
 abstract final class CloudFn {
   static String get projectId =>
       DefaultFirebaseOptions.currentPlatform.projectId;
-  static String get base =>
-      'https://us-central1-$projectId.cloudfunctions.net';
+  static String get base => RuntimeConfig.useSelfHostedBackend
+      ? RuntimeConfig.resolveApiPath('/api/fn')
+      : 'https://us-central1-$projectId.cloudfunctions.net';
 
   static FirebaseFunctions get _fn =>
       FirebaseFunctions.instanceFor(region: 'us-central1');
 
   static Future<Map<String, dynamic>> call(
       String name, [Map<String, dynamic>? data]) async {
+    if (RuntimeConfig.useSelfHostedBackend) {
+      return _callSelfHosted(name, data ?? const {});
+    }
     try {
       final result = await _fn.httpsCallable(name).call(data ?? {});
       final raw = result.data;
@@ -1940,6 +2349,54 @@ abstract final class CloudFn {
       throw CloudCallException(e.message ?? 'Falha na operação',
           code: e.code);
     }
+  }
+
+  static Future<Map<String, dynamic>> _callSelfHosted(
+      String name, Map<String, dynamic> data) async {
+    final token = await AuthService.current?.getIdToken();
+    final uri = Uri.parse(
+        RuntimeConfig.resolveApiPath('/api/fn/${Uri.encodeComponent(name)}'));
+    final http.Response res;
+    try {
+      res = await http
+          .post(
+            uri,
+            headers: {
+              'Content-Type': 'application/json',
+              if (token != null && token.isNotEmpty)
+                'Authorization': 'Bearer $token',
+            },
+            body: jsonEncode({'data': data}),
+          )
+          .timeout(const Duration(seconds: 60));
+    } catch (e) {
+      throw CloudCallException('Erro de conexão com o servidor: $e',
+          code: 'unavailable');
+    }
+    dynamic decoded;
+    try {
+      decoded = jsonDecode(res.body);
+    } catch (_) {
+      decoded = null;
+    }
+    if (res.statusCode != 200) {
+      final errObj = decoded is Map ? decoded['error'] : null;
+      final code = errObj is Map
+          ? (errObj['status']?.toString().toLowerCase().replaceAll('_', '-') ??
+              'internal')
+          : 'internal';
+      final msg = errObj is Map
+          ? (errObj['message']?.toString() ?? 'Falha na operação')
+          : 'Falha na operação (HTTP ${res.statusCode})';
+      throw CloudCallException(msg, code: code);
+    }
+    final raw = decoded is Map && decoded.containsKey('result')
+        ? decoded['result']
+        : decoded;
+    if (raw is Map) {
+      return Map<String, dynamic>.from(raw);
+    }
+    return {'data': raw};
   }
 }
 
@@ -2113,9 +2570,13 @@ class AiSvc {
 
 class PushSvc {
   static Future<void> init() async {
+    // FCM não tem emulador; Web ainda precisa de service worker e VAPID.
+    // A caixa de notificações Firestore permanece disponível.
+    if (kIsWeb || FirebaseBootstrap.shouldUseEmulator) return;
     try {
       await FirebaseMessaging.instance
-          .requestPermission(alert: true, badge: true, sound: true);
+          .requestPermission(alert: true, badge: true, sound: true)
+          .timeout(const Duration(seconds: 5));
     } catch (e) {
       debugPrint('FCM permission: $e');
     }
@@ -2124,7 +2585,7 @@ class PushSvc {
     // Sem google-services real / emulador, FCM pode falhar — nao derruba o app.
     if (!kIsWeb) {
       try {
-        await initLocalNotificationsPlugin((_, __) {});
+        await initLocalNotificationsPlugin((_, __) {}).timeout(const Duration(seconds: 5));
         FirebaseMessaging.onMessage.listen((msg) {
           if (msg.notification != null) {
             _show(msg.notification!.title ?? 'Carajás 360',
@@ -2138,9 +2599,13 @@ class PushSvc {
   }
 
   static Future<void> saveToken(String uid) async {
+    if (kIsWeb || FirebaseBootstrap.shouldUseEmulator || AuthService.uid != uid) return;
     try {
-      final t = await FirebaseMessaging.instance.getToken();
-      if (t != null) await FS.updateFcmToken(t);
+      final t = await FirebaseMessaging.instance.getToken()
+          .timeout(const Duration(seconds: 5));
+      if (t != null && AuthService.uid == uid) {
+        await FS.updateFcmToken(t).timeout(const Duration(seconds: 5));
+      }
     } catch (e) {
       debugPrint('FCM token: $e');
     }
@@ -2155,4 +2620,3 @@ class PushSvc {
     );
   }
 }
-

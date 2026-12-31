@@ -411,7 +411,10 @@ class ProfileScreen extends StatelessWidget {
         Container(
             margin: const EdgeInsets.only(bottom: 16),
             decoration: AppDecorations.card(r: 16),
-            child: Column(children: items)),
+            child: Material(
+              type: MaterialType.transparency,
+              child: Column(children: items),
+            )),
       ]);
 
   Widget _item(BuildContext ctx, String icon, String title, String sub,
@@ -664,85 +667,115 @@ class NotificationsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final uid = AuthService.uid;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Notificações')),
-      body: StreamBuilder<List<NotifModel>>(
-        stream: uid != null ? FS.notifStream() : const Stream.empty(),
-        builder: (_, snap) {
-          final notifs = DemoData.orEmpty(snap.data, _demo);
-          if (notifs.isEmpty)
-            return const EmptyState(
-                emoji: '🔔',
-                title: 'Sem notificações',
-                subtitle: 'Você está em dia!');
-          return ListView.separated(
-              padding: const EdgeInsets.all(16),
-              itemCount: notifs.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 8),
-              itemBuilder: (_, i) {
-                final n = notifs[i];
-                return GestureDetector(
-                    onTap: () {
-                      if (!n.read && uid != null) FS.markNotifRead(n.id);
-                    },
-                    child: Container(
-                      decoration: AppDecorations.card(
-                          r: 14,
-                          color: n.read
-                              ? null
-                              : AppColors.primary.withValues(alpha: 0.05)),
-                      padding: const EdgeInsets.all(14),
-                      child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Container(
-                                width: 44,
-                                height: 44,
-                                decoration: BoxDecoration(
-                                    color: _nColor(n.type).withValues(alpha: 0.12),
-                                    borderRadius: BorderRadius.circular(12)),
-                                alignment: Alignment.center,
-                                child: Text(n.icon,
-                                    style: const TextStyle(fontSize: 22))),
-                            const SizedBox(width: 12),
-                            Expanded(
-                                child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                  Row(children: [
+    final uid = c360Uid();
+    return StreamBuilder<List<NotifModel>>(
+      stream: uid != null ? c360Stream(FS.notifStream) : const Stream.empty(),
+      builder: (_, snap) {
+        final notifs = DemoData.orEmpty(snap.data, _demo);
+        final unreadCount = notifs.where((n) => !n.read).length;
+        return Scaffold(
+          appBar: AppBar(
+            title: Text(unreadCount > 0
+                ? 'Notificações ($unreadCount)'
+                : 'Notificações'),
+            actions: [
+              if (uid != null && unreadCount > 0)
+                TextButton(
+                  onPressed: () async {
+                    try {
+                      await FS.markAllNotifsRead();
+                      if (context.mounted) {
+                        snack(context, 'Notificações marcadas como lidas.',
+                            bg: AppColors.secondary);
+                      }
+                    } catch (_) {
+                      if (context.mounted) {
+                        snack(context, 'Não foi possível atualizar as notificações.',
+                            bg: AppColors.error);
+                      }
+                    }
+                  },
+                  child: const Text('Ler todas'),
+                ),
+            ],
+          ),
+          body: snap.hasError
+              ? const EmptyState(
+                  emoji: '⚠️',
+                  title: 'Não foi possível carregar',
+                  subtitle: 'Tente novamente em instantes.')
+              : notifs.isEmpty
+                  ? const EmptyState(
+                      emoji: '🔔',
+                      title: 'Sem notificações',
+                      subtitle: 'Você está em dia!')
+                  : ListView.separated(
+                      padding: const EdgeInsets.all(16),
+                      itemCount: notifs.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 8),
+                      itemBuilder: (_, i) {
+                        final n = notifs[i];
+                        return GestureDetector(
+                            onTap: () {
+                              if (!n.read && uid != null) FS.markNotifRead(n.id);
+                            },
+                            child: Container(
+                              decoration: AppDecorations.card(
+                                  r: 14,
+                                  color: n.read
+                                      ? null
+                                      : AppColors.primary.withValues(alpha: 0.05)),
+                              padding: const EdgeInsets.all(14),
+                              child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Container(
+                                        width: 44,
+                                        height: 44,
+                                        decoration: BoxDecoration(
+                                            color: _nColor(n.type).withValues(alpha: 0.12),
+                                            borderRadius: BorderRadius.circular(12)),
+                                        alignment: Alignment.center,
+                                        child: Text(n.icon,
+                                            style: const TextStyle(fontSize: 22))),
+                                    const SizedBox(width: 12),
                                     Expanded(
-                                        child: Text(n.title,
-                                            style: const TextStyle(
-                                                fontWeight: FontWeight.w700,
-                                                fontSize: 13,
-                                                color: AppColors.textDark))),
-                                    if (!n.read)
-                                      Container(
-                                          width: 8,
-                                          height: 8,
-                                          decoration: const BoxDecoration(
-                                              color: AppColors.primary,
-                                              shape: BoxShape.circle))
+                                        child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                          Row(children: [
+                                            Expanded(
+                                                child: Text(n.title,
+                                                    style: const TextStyle(
+                                                        fontWeight: FontWeight.w700,
+                                                        fontSize: 13,
+                                                        color: AppColors.textDark))),
+                                            if (!n.read)
+                                              Container(
+                                                  width: 8,
+                                                  height: 8,
+                                                  decoration: const BoxDecoration(
+                                                      color: AppColors.primary,
+                                                      shape: BoxShape.circle))
+                                          ]),
+                                          const SizedBox(height: 3),
+                                          Text(n.body,
+                                              style: const TextStyle(
+                                                  fontSize: 12,
+                                                  color: AppColors.textMedium,
+                                                  height: 1.4)),
+                                          const SizedBox(height: 4),
+                                          Text(fmtDate(n.createdAt),
+                                              style: const TextStyle(
+                                                  fontSize: 10,
+                                                  color: AppColors.textLight)),
+                                        ])),
                                   ]),
-                                  const SizedBox(height: 3),
-                                  Text(n.body,
-                                      style: const TextStyle(
-                                          fontSize: 12,
-                                          color: AppColors.textMedium,
-                                          height: 1.4)),
-                                  const SizedBox(height: 4),
-                                  Text(fmtDate(n.createdAt),
-                                      style: const TextStyle(
-                                          fontSize: 10,
-                                          color: AppColors.textLight)),
-                                ])),
-                          ]),
-                    ));
-              });
-        },
-      ),
+                            ));
+                      }),
+        );
+      },
     );
   }
 
@@ -755,7 +788,7 @@ class NotificationsScreen extends StatelessWidget {
       case 'review':
         return AppColors.warning;
       case 'promo':
-        return AppColors.purple;
+        return AppColors.yellowDeep;
       default:
         return AppColors.primary;
     }

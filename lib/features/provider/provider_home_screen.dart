@@ -670,7 +670,7 @@ class _OrderList extends StatelessWidget {
 // foto, documento, selfie, certificados, áreas atendidas).
 // Aberta logo após o cadastro básico, quando o tipo é provider.
 // Todos os arquivos são opcionais aqui para não travar o fluxo,
-// mas o admin só aprova (FS.approveProvider) quem enviou os
+// mas o admin só aprova (reviewProviderDocuments) quem enviou os
 // documentos — a UI deixa isso claro para o prestador.
 // ─────────────────────────────────────────────────────────────
 class ProviderOnboardingScreen extends StatefulWidget {
@@ -686,6 +686,16 @@ class _ProviderOnboardingState extends State<ProviderOnboardingScreen> {
   final _areasCtrl = TextEditingController();
   final _certificates = <String>[];
   bool _loading = false;
+  late final Future<Map<String, dynamic>?> _previousSubmission;
+
+  @override
+  void initState() {
+    super.initState();
+    final uid = AuthService.uid;
+    _previousSubmission = uid == null
+        ? Future.value(null)
+        : FS.providerDocuments(uid);
+  }
 
   @override
   void dispose() {
@@ -701,47 +711,43 @@ class _ProviderOnboardingState extends State<ProviderOnboardingScreen> {
         source: source, imageQuality: 85, maxWidth: 1600);
     if (picked != null) {
       final bytes = await picked.readAsBytes();
-      setState(() => onPicked(picked, bytes));
+      if (mounted) setState(() => onPicked(picked, bytes));
     }
   }
 
   Future<void> _submit() async {
+    final document = _documentBytes;
+    final selfie = _selfieBytes;
+    if (document == null || selfie == null) {
+      snack(context, 'Envie o documento e a selfie para análise.', bg: AppColors.error);
+      return;
+    }
+    if (document.length > 2500000 || selfie.length > 2500000) {
+      snack(context, 'Cada imagem deve ter até 2,5 MB.', bg: AppColors.error);
+      return;
+    }
     setState(() => _loading = true);
     try {
-      String? photoUrl, documentUrl, selfieUrl;
+      String? photoUrl;
       if (_photo != null && _photoBytes != null) {
-        photoUrl = await FS.uploadProviderFile(
-            _photoBytes!, _photo!.name, 'photo');
+        photoUrl = await FS.uploadProviderFile(_photoBytes!, _photo!.name, 'photo');
+        if (photoUrl == null) throw StateError('Foto de perfil não enviada.');
       }
-      if (_document != null && _documentBytes != null) {
-        documentUrl = await FS.uploadProviderFile(
-            _documentBytes!, _document!.name, 'document');
-      }
-      if (_selfie != null && _selfieBytes != null) {
-        selfieUrl = await FS.uploadProviderFile(
-            _selfieBytes!, _selfie!.name, 'selfie');
-      }
-
-      final areas = _areasCtrl.text
-          .split(',')
-          .map((s) => s.trim())
-          .where((s) => s.isNotEmpty)
-          .toList();
-
-      await FS.updateProviderDocuments(
-        photoUrl: photoUrl,
-        documentUrl: documentUrl,
-        selfieUrl: selfieUrl,
-        certificates: _certificates,
-        serviceAreas: areas,
+      final areas = _areasCtrl.text.split(',').map((s) => s.trim())
+          .where((s) => s.isNotEmpty).toList();
+      await FS.submitProviderDocuments(
+        document: document, selfie: selfie, photoUrl: photoUrl,
+        certificates: _certificates, serviceAreas: areas,
       );
-
       if (mounted) {
-        snack(context,
-            '✅ Documentos enviados! Aguarde a aprovação do administrador.',
+        snack(context, 'Documentos enviados! Aguarde a análise do administrador.',
             bg: AppColors.secondary);
         Navigator.pushReplacementNamed(context, Routes.main);
       }
+    } catch (_) {
+      if (mounted) snack(context,
+          'Não foi possível enviar. Confira as imagens ou se já existe uma análise pendente.',
+          bg: AppColors.error);
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -773,6 +779,21 @@ class _ProviderOnboardingState extends State<ProviderOnboardingScreen> {
                                     fontSize: 13,
                                     height: 1.4))),
                       ])),
+                  FutureBuilder<Map<String, dynamic>?>(
+                    future: _previousSubmission,
+                    builder: (context, snapshot) {
+                      final data = snapshot.data;
+                      if (snapshot.hasError) return const Text('Não foi possível consultar o estado da análise.');
+                      if (data == null) return const SizedBox.shrink();
+                      final status = data['status'];
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: Text(status == 'rejected'
+                          ? 'Documentos recusados: ${data['reason'] ?? ''}. Envie novamente.'
+                          : status == 'approved' ? 'Identidade aprovada.' : 'Documentos em análise.'),
+                      );
+                    },
+                  ),
                   const SizedBox(height: 20),
                   _uploadTile(
                       '📷',

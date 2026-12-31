@@ -1,8 +1,8 @@
 {
   "project_info": {
     "project_number": "000000000000",
-    "project_id": "servicoconecta",
-    "storage_bucket": "servicoconecta.appspot.com"
+    "project_id": "demo-carajas360",
+    "storage_bucket": "demo-carajas360.appspot.com"
   },
   "client": [
     {
@@ -11,7 +11,7 @@
         "android_client_info": { "package_name": "br.com.servicoconecta" }
       },
       "oauth_client": [],
-      "api_key": [{ "current_key": "COLE_SUA_ANDROID_API_KEY_AQUI" }],
+      "api_key": [{ "current_key": "A00000000000000000000000000000000000000" }],
       "services": { "appinvite_service": { "other_platform_oauth_client": [] } }
     }
   ],

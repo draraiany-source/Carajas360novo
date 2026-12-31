@@ -17,7 +17,8 @@ abstract class AppColors {
   static const health = Color(0xFF0F6B5C);
   static const delivery = Color(0xFFD4550A);
   static const navy = Color(0xFF0C2416);
-  static const purple = Color(0xFF5B21B6);
+  /// Mantido como alias de compatibilidade sem uso de roxo (paleta Carajás 360).
+  static const purple = Color(0xFF0F6B5C);
   static const teal = Color(0xFF0E8F6E);
   static const orange = Color(0xFFD4550A);
   static const white = Color(0xFFFFFFFF);
@@ -84,8 +85,9 @@ abstract class AppGradients {
       colors: [AppColors.delivery, Color(0xFFFF7A2F)],
       begin: Alignment.topLeft,
       end: Alignment.bottomRight);
+  /// Mantido como alias de compatibilidade sem uso de roxo (paleta Carajás 360).
   static const purple = LinearGradient(
-      colors: [Color(0xFF4C1D95), Color(0xFF6D28D9)],
+      colors: [Color(0xFF0C3D24), Color(0xFF0F6B5C)],
       begin: Alignment.topLeft,
       end: Alignment.bottomRight);
   static const pix = LinearGradient(

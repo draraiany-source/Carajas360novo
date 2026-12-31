@@ -1,0 +1,79 @@
+# Stack Coolify / Docker Compose — Homologação Privada Carajás 360 (VPS Contabo)
+# Arquitetura SEM plano Blaze (R$ 0 adicional):
+#   - Firebase Spark (gratuito): Authentication + Cloud Firestore
+#   - carajas360-hml-api (Node.js 22): 61 callables (/api/fn/*) + Storage persistente Contabo (/api/storage/*) + jobs internos
+#   - carajas360-hml-web (Nginx + Flutter PWA): SPA/PWA + proxy reverso /api/ -> carajas360-hml-api:8080
+#
+# NÃO usar para sobrescrever produção (carajas360.grupo360tech.com.br / carajas360-a17c5).
+# Subdomínio privado recomendado: hml.carajas360.grupo360tech.com.br protegido por Basic Auth do Traefik/Coolify.
+# Consulte deploy/env.homolog.example para todas as variáveis de ambiente.
+
+services:
+  carajas360-hml-api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+    restart: unless-stopped
+    environment:
+      APP_ENV: "${APP_ENV:-homolog}"
+      GCLOUD_PROJECT: "${GCLOUD_PROJECT:-${FIREBASE_HOMOLOG_PROJECT:-}}"
+      FIREBASE_SERVICE_ACCOUNT_JSON: "${FIREBASE_SERVICE_ACCOUNT_JSON:-}"
+      FIREBASE_SERVICE_ACCOUNT_FILE: "${FIREBASE_SERVICE_ACCOUNT_FILE:-}"
+      STORAGE_ROOT: "/data/storage"
+      STORAGE_SIGNING_SECRET: "${STORAGE_SIGNING_SECRET:-}"
+      INTERNAL_CRON_SECRET: "${INTERNAL_CRON_SECRET:-}"
+      ENABLE_INTERNAL_SCHEDULER: "${ENABLE_INTERNAL_SCHEDULER:-true}"
+      CORS_ALLOWED_ORIGINS: "${CORS_ALLOWED_ORIGINS:-https://hml.carajas360.grupo360tech.com.br,https://carajas360.grupo360tech.com.br}"
+      PAYMENTS_ENABLED: "false"
+      PUSH_ENABLED: "false"
+      AI_360_ENABLED: "false"
+      ENFORCE_APP_CHECK: "${ENFORCE_APP_CHECK:-false}"
+      MARKETPLACE_SIMULATION_ENABLED: "${MARKETPLACE_SIMULATION_ENABLED:-false}"
+    volumes:
+      - carajas360_hml_storage:/data/storage
+    expose:
+      - "8080"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/api/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
+  carajas360-hml-web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+      args:
+        APP_ENV: "${APP_ENV:-homolog}"
+        FIREBASE_HOMOLOG_PROJECT: "${FIREBASE_HOMOLOG_PROJECT:-}"
+        BACKEND_MODE: "${BACKEND_MODE:-contabo}"
+        API_BASE_URL: "${API_BASE_URL:-}"
+        TRACKING_MAP_ENABLED: "false"
+        APP_CHECK_ENABLED: "${APP_CHECK_ENABLED:-false}"
+        APP_CHECK_WEB_SITE_KEY: "${APP_CHECK_WEB_SITE_KEY:-}"
+    restart: unless-stopped
+    depends_on:
+      carajas360-hml-api:
+        condition: service_healthy
+    expose:
+      - "80"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.carajas360-hml.rule=Host(`${HML_DOMAIN:-hml.carajas360.grupo360tech.com.br}`)"
+      - "traefik.http.routers.carajas360-hml.entrypoints=https"
+      - "traefik.http.routers.carajas360-hml.tls=true"
+      - "traefik.http.routers.carajas360-hml.tls.certresolver=letsencrypt"
+      - "traefik.http.services.carajas360-hml.loadbalancer.server.port=80"
+      # Proteção privada recomendada no Coolify (defina HML_BASIC_AUTH_USERS em formato htpasswd):
+      # - "traefik.http.middlewares.carajas360-hml-auth.basicauth.users=${HML_BASIC_AUTH_USERS}"
+      # - "traefik.http.routers.carajas360-hml.middlewares=carajas360-hml-auth"
+
+volumes:
+  carajas360_hml_storage:
+    driver: local

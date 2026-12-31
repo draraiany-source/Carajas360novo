@@ -110,3 +110,14 @@ describe('campos sensíveis', () => {
     }
   });
 });
+
+
+it('repasse exige pagamento aprovado E vínculo exato e valor finito',()=>{
+  const base={status:'completed',paymentStatus:'paid',payoutProcessed:false,providerId:'p1',price:100,orderId:'o1',paymentOrderId:'o1',gatewayStatus:'approved',paidAmount:100};
+  for(const patch of [{gatewayStatus:'pending'},{paymentStatus:'unpaid'},{paymentOrderId:null},{paidAmount:null},{paidAmount:NaN},{price:Infinity}])
+    assert.equal(policy.canPayout({...base,...patch}).ok,false);
+  assert.equal(policy.canPayout(base).ok,true);
+});
+it('cliente não aceita a própria contratação mesmo sem prestador designado',()=>{
+  assert.equal(policy.actorMayPerform('accept','c1','c1',null),false);
+});

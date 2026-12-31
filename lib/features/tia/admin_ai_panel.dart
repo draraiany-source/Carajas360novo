@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
+import 'central_360_ai.dart';
 import 'tia_service.dart';
 
 class AdminAiPanel extends StatefulWidget {
@@ -187,6 +188,7 @@ class _AdminAiPanelState extends State<AdminAiPanel> {
           'Preços dos planos continuam vazios até você gravá-los. Os tetos técnicos iniciais estão no código e podem ser substituídos em config/aiPlans.',
           style: TextStyle(fontSize: 12, color: AppColors.textLight),
         ),
+        const Central360AiStatusCard(enabled: false),
       ],
     );
   }

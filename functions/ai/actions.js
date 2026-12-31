@@ -27,7 +27,16 @@ async function confirmAction(ctx, action) {
   if (actionId) {
     const prev = await ctx.db.query('aiAudit', (d) => d.actionId === actionId && d.uid === ctx.uid, { limit: 5 });
     const done = prev.find((d) => d.data && d.data.ok === true);
-    if (done) return { ok: true, already: true, result: done.data.result || null };
+    if (done) {
+      const saved = done.data.result || {};
+      return {
+        ok: true,
+        already: true,
+        id: saved.id || null,
+        requestId: saved.requestId || null,
+        result: saved,
+      };
+    }
   }
 
   let result;
@@ -45,7 +54,9 @@ async function confirmAction(ctx, action) {
     actionId: actionId || null,
     type,
     ok: result.ok === true,
-    result: result.ok ? { id: result.id || null, kind: result.kind || type } : { error: result.error },
+    result: result.ok
+      ? { id: result.id || null, requestId: result.requestId || null, kind: result.kind || type }
+      : { error: result.error },
     at: ctx.now().toISOString(),
   });
   return result;

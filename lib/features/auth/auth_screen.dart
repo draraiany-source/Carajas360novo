@@ -13,6 +13,7 @@ import '../../core/utils/platform_info.dart';
 import '../../shared/models/models.dart';
 import '../../shared/services/firebase_service.dart';
 import '../../shared/widgets/widgets.dart';
+import '../catalog/profession_picker.dart';
 import '../support/support_screens.dart';
 
 class SplashScreen extends StatefulWidget {
@@ -192,7 +193,7 @@ class _OnboardState extends State<OnboardingScreen> {
       'img': 4,
       'title': 'Avalie o atendimento',
       'desc': 'Dê sua nota e ajude a manter a qualidade da comunidade.',
-      'color': AppColors.purple
+      'color': AppColors.teal
     },
   ];
 
@@ -335,6 +336,7 @@ class _LoginState extends State<LoginScreen>
   }
 
   void _err(String m) {
+    if (!mounted) return;
     setState(() => _loading = false);
     snack(context, m, bg: AppColors.error);
   }
@@ -378,6 +380,7 @@ class _LoginState extends State<LoginScreen>
   }
 
   Future<void> _signInEmail() async {
+    if (_loading || !mounted) return;
     final email = _emailCtrl.text.trim();
     final pass = _passCtrl.text;
     if (email.isEmpty || pass.isEmpty) {
@@ -388,6 +391,7 @@ class _LoginState extends State<LoginScreen>
       _err('Digite um e-mail válido');
       return;
     }
+    FocusScope.of(context).unfocus();
     setState(() => _loading = true);
     try {
       final cred = await AuthService.signInEmail(email, pass);
@@ -503,9 +507,11 @@ class _LoginState extends State<LoginScreen>
                                   Tab(text: 'E-mail')
                                 ])),
                         const SizedBox(height: 22),
-                        SizedBox(
-                            height: _otpSent ? 280 : 230,
-                            child: TabBarView(controller: _tab, children: [
+                        // Conteúdo expande na rolagem externa, inclusive com
+                        // teclado, textos ampliados e telas pequenas.
+                        AnimatedBuilder(
+                            animation: _tab,
+                            builder: (context, _) => <Widget>[
                               Column(children: [
                                 if (!_otpSent) ...[
                                   const Align(
@@ -593,6 +599,8 @@ class _LoginState extends State<LoginScreen>
                               Column(children: [
                                 TextFormField(
                                     controller: _emailCtrl,
+                                    enabled: !_loading,
+                                    textInputAction: TextInputAction.next,
                                     keyboardType: TextInputType.emailAddress,
                                     decoration: const InputDecoration(
                                         hintText: 'seu@email.com',
@@ -601,7 +609,12 @@ class _LoginState extends State<LoginScreen>
                                 const SizedBox(height: 10),
                                 TextFormField(
                                     controller: _passCtrl,
+                                    enabled: !_loading,
                                     obscureText: !_passVis,
+                                    textInputAction: TextInputAction.done,
+                                    onFieldSubmitted: (_) {
+                                      if (!_loading) _signInEmail();
+                                    },
                                     decoration: InputDecoration(
                                         hintText: 'Senha',
                                         prefixIcon:
@@ -628,7 +641,7 @@ class _LoginState extends State<LoginScreen>
                                           try {
                                             await AuthService.resetPassword(
                                                 email);
-                                            if (mounted) {
+                                            if (context.mounted) {
                                               snack(context,
                                                   'E-mail de recuperação enviado!',
                                                   bg: AppColors.secondary);
@@ -657,8 +670,9 @@ class _LoginState extends State<LoginScreen>
                                                         strokeWidth: 2))
                                             : const Text('Entrar'))),
                                 const SizedBox(height: 8),
-                                Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
+                                Wrap(
+                                    alignment: WrapAlignment.center,
+                                    crossAxisAlignment: WrapCrossAlignment.center,
                                     children: [
                                       const Text('Não tem conta? ',
                                           style: TextStyle(
@@ -679,7 +693,7 @@ class _LoginState extends State<LoginScreen>
                                   child: const Text('Explorar sem entrar'),
                                 ),
                               ]),
-                            ])),
+                            ][_tab.index]),
                         const SizedBox(height: 16),
                         Row(children: [
                           const Expanded(child: Divider()),
@@ -869,10 +883,10 @@ class _RegState extends State<RegisterScreen>
         await FS.addXp(50);
         await FS.pushNotif(
             uid,
-            'Bem-vindo ao ServicoConecta!',
+            'Bem-vindo ao Carajás 360!',
             _type == UserType.provider
-                ? 'Sua conta foi criada. Seu cadastro de prestador esta em analise.'
-                : 'Sua conta foi criada. Explore os servicos.',
+                ? 'Sua conta foi criada. Seu cadastro de prestador está em análise.'
+                : 'Sua conta foi criada. Explore os serviços da região.',
             'general');
         await PushSvc.saveToken(uid);
       } catch (e) {
@@ -1189,7 +1203,7 @@ class _RegState extends State<RegisterScreen>
                                         size: 15, weight: FontWeight.w700)),
                                 const SizedBox(height: 6),
                                 Text(
-                                    'Escolha como você vai usar o ServiçoConecta',
+                                    'Escolha como você vai usar o Carajás 360',
                                     style: SpanDs.poppins(
                                         size: 12, color: SpanDs.textSecondary)),
                                 const SizedBox(height: 14),
@@ -1299,7 +1313,7 @@ class _RegState extends State<RegisterScreen>
                                   const SizedBox(height: 12),
                                   Container(
                                     constraints:
-                                        const BoxConstraints(maxHeight: 280),
+                                        const BoxConstraints(maxHeight: 520),
                                     decoration: BoxDecoration(
                                         color: SpanDs.background
                                             .withValues(alpha: 0.55),
@@ -1309,45 +1323,17 @@ class _RegState extends State<RegisterScreen>
                                             color: SpanDs.border)),
                                     padding: const EdgeInsets.all(12),
                                     child: SingleChildScrollView(
-                                        child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                          for (final g
-                                              in Categories.groups) ...[
-                                            Padding(
-                                                padding: const EdgeInsets.only(
-                                                    top: 4, bottom: 8),
-                                                child: Text(g.toUpperCase(),
-                                                    style: SpanDs.poppins(
-                                                        size: 10,
-                                                        weight: FontWeight.w800,
-                                                        color: SpanDs
-                                                            .textTertiary,
-                                                        letterSpacing: 0.8))),
-                                            Wrap(
-                                                spacing: 8,
-                                                runSpacing: 8,
-                                                children: Categories.all
-                                                    .where((c) => c.group == g)
-                                                    .map((c) {
-                                                  final sel = _selectedCats
-                                                      .contains(c.id);
-                                                  return CatChip(
-                                                      emoji: c.emoji,
-                                                      name: c.name,
-                                                      categoryId: c.id,
-                                                      color: c.color,
-                                                      selected: sel,
-                                                      onTap: () => setState(
-                                                          () => sel
-                                                              ? _selectedCats
-                                                                  .remove(c.id)
-                                                              : _selectedCats
-                                                                  .add(c.id)));
-                                                }).toList()),
-                                          ],
-                                        ])),
+                                      child: ProfessionPicker(
+                                        selected: _selectedCats,
+                                        onToggle: (id) => setState(() {
+                                          if (_selectedCats.contains(id)) {
+                                            _selectedCats.remove(id);
+                                          } else {
+                                            _selectedCats.add(id);
+                                          }
+                                        }),
+                                      ),
+                                    ),
                                   ),
                                   const SizedBox(height: 16),
                                 ],
@@ -1578,3 +1564,4 @@ class _GlassIconButton extends StatelessWidget {
     );
   }
 }
+

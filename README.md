@@ -6,6 +6,23 @@ Esta árvore é a versão limpa da branch `cursor/entrega-fluxo-completo-45c4` d
 
 ## Estado real
 
+**Revisão de homologação de 19/12/2026:** consulte [HOMOLOGACAO_20261219.md](HOMOLOGACAO_20261219.md) para resultados atuais. O texto de consolidação abaixo é histórico. Os arquivos Firebase versionados agora usam o projeto fictício `demo-carajas360`, não produção. Não execute os comandos históricos de configuração de produção para testar. O Android debug passou a usar `br.com.servicoconecta.qa` e nome Carajás 360 QA; a identidade de release permanece intacta. Ainda não há APK/AAB/IPA nem prova de instalação desta revisão.
+
+Validação local, em máquina com SDKs já instalados e projeto demo:
+
+```bash
+python3 tool/preflight_homologacao.py  # bloqueio iOS conhecido até recuperar projeto Xcode
+npm --prefix functions test
+flutter pub get
+flutter analyze
+flutter test
+# Apenas com Auth/Firestore/Storage/Functions emuladores locais:
+flutter run --debug --dart-define=APP_ENV=local --dart-define=USE_FIREBASE_EMULATOR=true
+```
+
+O lock atual exige Dart >=3.13.0-0 e Flutter >=3.44.0. Sem aprovação de projeto Firebase segregado e assinatura, não gerar release comercial. Android debug utiliza apenas HTTP local via configuração de rede exclusiva, enquanto manifesto principal continua bloqueando HTTP. iOS ainda não contém Runner.xcodeproj/project.pbxproj, inclusive na revisão original conferida; recuperar estrutura num checkout descartável com Flutter/Xcode adequados e preservar bundle ID, ícones, permissões e configuração de teste. Não criar projeto iOS vazio sobre a pasta existente.
+
+
 As telas, a paleta verde e dourada, a logomarca, a Tia, as regras, os índices e as Cloud Functions foram preservados. Há testes automatizados de layout, política de pedido e functions. Pagamento real, provedor de IA, WhatsApp, Mapas e o login dos provedores sociais dependem de credenciais que **não estão** neste repositório.
 
 `lib/firebase_options.dart`, `android/app/google-services.json` e `ios/Runner/GoogleService-Info.plist` continuam placeholders (`projectId` `servicoconecta`, chaves `COLE_SUA_`). O comando que os substitui é `flutterfire configure --project=carajas360-a17c5`. Enquanto isso, não publique.
@@ -25,6 +42,8 @@ A classificação de cada área, sem percentual inventado, está em [AUDITORIA_F
 ## Identidade
 
 Verde floresta `#146B34`, dourado `#F5C400`, fundo `#F3F6F4` e cartões brancos. Definição em `lib/core/theme/app_colors.dart`. Logomarcas em `assets/logos/`. A personagem fica só em `assets/tia_carajas/`. Poses sem referência visual estão em `pending_poses` do manifesto e não foram desenhadas.
+
+Os ícones oficiais de categoria e profissão estão em WebP (`assets/icons/categories/` e `assets/icons/subcategories/`, 512 px e 256 px). O nome já vai dentro da arte. Em lista pequena, quando o nome da arte fica ilegível, aparece uma legenda discreta. O catálogo único é `functions/data/catalogo_categorias.json` (o app e as Cloud Functions leem o mesmo arquivo). Os masters de 1024 px ficam em `design/icones_originais/webp1024/` e não entram no bundle. Máquinas e Equipamentos e Mais Categorias têm arte. Serviços gerais, assistência técnica, costureira, cozinheira e Ver Todas não têm: o cartão é neutro e o nome fica em texto. O atalho visual de Mais Categorias usa `mais_categorias.webp`. Relato em [docs/RELATORIO_ICONES_3D.pdf](docs/RELATORIO_ICONES_3D.pdf).
 
 ## Ambientes
 

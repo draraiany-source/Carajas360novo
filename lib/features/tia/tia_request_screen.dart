@@ -3,7 +3,10 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../core/catalog/service_catalog.dart';
 import '../../core/constants/app_constants.dart';
+import '../../features/home/home_layout.dart';
+import '../../shared/widgets/official_icon.dart';
 import '../../core/theme/app_colors.dart';
 import '../../shared/models/models.dart';
 import '../../shared/services/firebase_service.dart';
@@ -100,11 +103,16 @@ class _TiaRequestScreenState extends State<TiaRequestScreen> {
     });
   }
 
+  String? _clientActionId;
+
   Future<void> _submit() async {
+    if (_busy) return;
     if ((_category ?? '').isEmpty || _title.text.trim().isEmpty || _description.text.trim().isEmpty) {
       setState(() => _error = 'Informe categoria, título e descrição antes de confirmar.');
       return;
     }
+    final actionId = _clientActionId ??=
+        'tia_req_${DateTime.now().microsecondsSinceEpoch}';
     setState(() {
       _busy = true;
       _error = null;
@@ -112,6 +120,7 @@ class _TiaRequestScreenState extends State<TiaRequestScreen> {
     final result = await TiaService.confirm(TiaProposedAction(
       type: 'request_quote',
       label: 'Solicitar orçamento',
+      actionId: actionId,
       payload: {
         'category': _category,
         'title': _title.text.trim(),
@@ -132,6 +141,7 @@ class _TiaRequestScreenState extends State<TiaRequestScreen> {
     setState(() {
       _busy = false;
       if (result['ok'] == true) {
+        _clientActionId = null;
         _orderId = result['id'] as String?;
         _requestId = result['requestId'] as String?;
         _step = 3;
@@ -143,7 +153,7 @@ class _TiaRequestScreenState extends State<TiaRequestScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return ColoredBox(
+    return Material(
       color: AppColors.background,
       child: LayoutBuilder(builder: (context, c) {
         final wide = c.maxWidth >= 980;
@@ -212,7 +222,21 @@ class _TiaRequestScreenState extends State<TiaRequestScreen> {
   }
 
   Widget _describe() {
+    final profession = ServiceCatalog.professionById(_category ?? '');
+    final category = ServiceCatalog.categoryById(_category ?? '');
+    final asset = profession?.asset512 ?? category?.asset512;
+    final label = profession?.name ?? category?.name;
     return Column(children: [
+      if (label != null)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OfficialIcon(
+            label: label,
+            assetPath: asset,
+            pendingArt: asset == null,
+            tier: IconTier.subcategory,
+          ),
+        ),
       DropdownButtonFormField<String>(
         initialValue: _category,
         decoration: const InputDecoration(labelText: 'Categoria do serviço'),

@@ -1,0 +1,120 @@
+{
+  "schema": "grupo360tech.matriz-unica/v1",
+  "updatedAt": "2026-12-31T06:00:00Z",
+  "project": {
+    "id": "carajas360",
+    "name": "Carajás 360",
+    "owner": "Grupo 360 Tech",
+    "repository": "https://github.com/draraiany-source/Carajas360novo",
+    "backupRepository": "https://github.com/draraiany-source/Carajas360",
+    "activePr": "https://github.com/draraiany-source/Carajas360novo/pull/6",
+    "activeBranch": "homologacao/finalizacao-comercial",
+    "referenceUrl": "https://carajas360.grupo360tech.com.br",
+    "referenceUrlStatus": "tls_error_ERR_CERT_AUTHORITY_INVALID",
+    "recommendedStagingUrl": "https://hml.carajas360.grupo360tech.com.br"
+  },
+  "governance": {
+    "additionalBudgetBrl": 0,
+    "hostingTarget": "VPS Contabo via Coolify (exclusivo — nunca Render nem Codespaces)",
+    "firebasePlanRequired": "Spark (gratuito — plano Blaze NÃO exigido)",
+    "productionModified": false,
+    "realBillingEnabled": false,
+    "ai360RealEnabled": false,
+    "purplePaletteUsed": false,
+    "commercialPlansCount": 5,
+    "commercialPlansDefinitivePrices": false,
+    "otherGroupAppsModified": false
+  },
+  "zeroBlazeArchitecture": {
+    "blazeRequired": false,
+    "firebaseSparkServices": ["Authentication", "Cloud Firestore (rules + indexes)"],
+    "selfHostedBackend": {
+      "entrypoint": "functions/server.js",
+      "dockerfile": "deploy/Dockerfile.api",
+      "callablesServed": 61,
+      "routePrefix": "/api/fn/:name",
+      "healthzPath": "/api/healthz",
+      "internalSchedulerEnabled": true
+    },
+    "selfHostedStorage": {
+      "engine": "functions/storage/contaboStorage.js",
+      "dockerVolume": "carajas360_hml_storage:/data/storage",
+      "magicByteValidation": true,
+      "privateHmacSignedUrls": true,
+      "providerIdentityDocsBlockedOnHttpStorage": true
+    },
+    "composeStack": "deploy/docker-compose.homolog.yml",
+    "nginxReverseProxy": "deploy/nginx.conf (location ^~ /api/ -> carajas360-hml-api:8080)",
+    "envTemplate": "deploy/env.homolog.example",
+    "architectureDoc": "deploy/ARQUITETURA_SEM_BLAZE_CONTABO.md"
+  },
+  "adminConfigurable": {
+    "commissionRate": { "min": 0.01, "max": 0.30, "default": 0.15, "doc": "config/platform" },
+    "cashbackRate": { "min": 0.00, "max": 0.15, "default": 0.02, "doc": "config/platform" },
+    "commercialPlans": { "tiers": 5, "pricingLocked": true, "doc": "config/commercialPlans" },
+    "regionalAdvertising": {
+      "flags": ["regionalAdsEnabled", "featuredSlotsLimit", "adApprovalRequired"],
+      "collections": ["banners", "coupons"],
+      "doc": "config/platform"
+    }
+  },
+  "storeReadiness": {
+    "android": {
+      "applicationId": "br.com.servicoconecta",
+      "releaseSigningGuard": true,
+      "keyPropertiesTemplateUtf8": true,
+      "ciApkArtifactName": "carajas360-android-qa-apk"
+    },
+    "ios": {
+      "bundleIdentifier": "br.com.servicoconecta",
+      "privacyManifestReady": true,
+      "privacyManifestPath": "ios/Runner/PrivacyInfo.xcprivacy",
+      "simulatorCiVerified": true
+    },
+    "publicationManual": "deploy/PUBLICACAO_LOJAS_ANDROID_IOS.md"
+  },
+  "verification": {
+    "totalAutomatedChecksPassed": 474,
+    "totalAutomatedChecksFailed": 0,
+    "totalAutomatedChecksSkipped": 0,
+    "screensAuditedCount": 39,
+    "viewportsValidated": ["iPhone SE", "iPhone 15", "Android", "Tablet", "Desktop"],
+    "live4RoleE2eChecksPassed": 10,
+    "zeroBlazeSparkOnlyE2eChecksPassed": 7,
+    "contaboStorageUnitTestsPassed": 3,
+    "androidSmokeZeroBlazeVerifierTested": true,
+    "simulatedCommissionCashbackAndRefundVerified": true,
+    "firebaseHomologSparkScriptVerified": true,
+    "dockerComposeConfigVerified": true,
+    "iphoneChecklistReady": true,
+    "backupRestoreDbAndStorageSha256Verified": true,
+    "pwaReleaseBuildContaboModeVerified": true
+  },
+  "ciProofs": {
+    "lastCompletedCycleAll4GreenSha": "9f53bd8",
+    "qaAndroidAndBrowser": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52889057915",
+    "androidQaApkArtifactUrl": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52889057915/artifacts/18299471334",
+    "androidQaApkArtifactId": 18299471334,
+    "androidQaApkSizeBytes": 105475940,
+    "androidQaApkSha256": "1b307e67c876cbb91e891228e37f9d07366dfe878270ec6951817dada0200135",
+    "marketplaceFunctionsAndBrowser": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52889057918",
+    "providerDocs4Emulators": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52889057990",
+    "iosSimulatorMacos": "https://github.com/draraiany-source/Carajas360novo/actions/runs/52889057991"
+  },
+  "completion": {
+    "technicalPercent": 99,
+    "functionalPercent": 99,
+    "operationalPercent": 68,
+    "commercialLaunchPercent": 50,
+    "weightedOverallPercent": 83,
+    "status": "arquitetura_sem_blaze_4_de_4_ci_verdes_474_verificacoes_pronto_para_deploy_contabo_e_iphone"
+  },
+  "externalBlockers": [
+    "Execução pelo Theo na VPS Contabo / Coolify (stack deploy/docker-compose.homolog.yml — sem Blaze, sem Render) + correção TLS de carajas360.grupo360tech.com.br",
+    "Criação do projeto Firebase Spark (gratuito) de homologação + inserção da chave Service Account em FIREBASE_SERVICE_ACCOUNT_JSON no Coolify + deploy Spark via deploy/configure-firebase-homolog.sh",
+    "Validação humana real pelo iPhone seguindo deploy/HOMOLOGACAO_IPHONE_CHECKLIST.md",
+    "Conexão do plugin Google Drive (opcional) caso deseje envio automático dos entregáveis direto ao Drive",
+    "Regeneração do projeto Xcode definitivo (ios/Runner.xcodeproj) em Mac + keystore Android de assinatura para publicação nas lojas",
+    "Autorização comercial futura para preços definitivos, gateway real e 360 AI real"
+  ]
+}

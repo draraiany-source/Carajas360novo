@@ -9,6 +9,8 @@ const { keysPresent } = require('./providers');
 const { adminDb } = require('./firestore');
 const { mergePlans, monthKey, normalizePlanId } = require('./plans');
 
+const { aiEnvironment } = require('../environmentPolicy');
+
 const MAX_IMAGE_BYTES = 1.2 * 1024 * 1024;
 
 function depsOf(db, helpers, context) {
@@ -17,12 +19,7 @@ function depsOf(db, helpers, context) {
 }
 
 function aiEnv() {
-  return {
-    GEMINI_API_KEY: process.env.GEMINI_API_KEY || '',
-    OPENAI_API_KEY: process.env.OPENAI_API_KEY || '',
-    OPENAI_BASE_URL: process.env.OPENAI_BASE_URL || '',
-    ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY || '',
-  };
+  return aiEnvironment(process.env);
 }
 
 async function tiaChat(db, data, context, helpers) {
@@ -282,3 +279,4 @@ module.exports = {
   bind,
   aiEnv,
 };
+

@@ -85,7 +85,7 @@ class _TiaScheduleScreenState extends State<TiaScheduleScreen> {
   Widget build(BuildContext context) {
     final spec = tiaHealthSpecialties.where((s) => s.id == _specialty).toList();
     final category = spec.isEmpty ? widget.category : spec.first.category;
-    return ColoredBox(
+    return Material(
       color: AppColors.background,
       child: StreamBuilder<List<ProviderModel>>(
         stream: category == null
@@ -264,7 +264,7 @@ class AgendaScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ColoredBox(
+    return Material(
       color: AppColors.background,
       child: Column(children: [
         Padding(

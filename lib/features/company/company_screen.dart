@@ -5,8 +5,10 @@ import '../../core/theme/app_theme.dart';
 import '../../core/constants/app_constants.dart';
 import '../../shared/models/models.dart';
 import '../../shared/services/firebase_service.dart';
+import '../../shared/widgets/c360_nav.dart';
 import '../../shared/widgets/widgets.dart';
-import '../wallet/wallet_screen.dart';
+import '../catalog/profession_picker.dart';
+import '../profile/plans_screen.dart';
 
 // ─────────────────────────────────────────────────────────────
 // COMPANY PROFILE SCREEN (Vol.5: coleção companies /
@@ -19,7 +21,7 @@ class CompanyProfileScreen extends StatefulWidget {
 }
 
 class _CompanyProfileState extends State<CompanyProfileScreen> {
-  final String _ownerId = AuthService.uid ?? '';
+  String get _ownerId => c360Uid() ?? '';
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -29,8 +31,8 @@ class _CompanyProfileState extends State<CompanyProfileScreen> {
                 emoji: '🏢',
                 title: 'Não autenticado',
                 subtitle: 'Faça login para gerenciar sua empresa')
-            : FutureBuilder<CompanyModel?>(
-                future: FS.getCompanyByOwner(_ownerId),
+            : StreamBuilder<CompanyModel?>(
+                stream: c360Stream(() => FS.companyByOwnerStream(_ownerId)),
                 builder: (_, snap) {
                   if (snap.connectionState == ConnectionState.waiting)
                     return const Center(child: CircularProgressIndicator());
@@ -169,43 +171,23 @@ class _RegisterCompanyFormState extends State<_RegisterCompanyForm> {
               const SizedBox(height: 10),
               // Todas as categorias, agrupadas por segmento e com rolagem.
               Container(
-                constraints: const BoxConstraints(maxHeight: 300),
+                constraints: const BoxConstraints(maxHeight: 520),
                 decoration: BoxDecoration(
                     color: AppColors.background,
                     borderRadius: BorderRadius.circular(14)),
                 padding: const EdgeInsets.all(10),
                 child: SingleChildScrollView(
-                    child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                      for (final g in Categories.groups) ...[
-                        Padding(
-                            padding: const EdgeInsets.only(top: 6, bottom: 8),
-                            child: Text(g.toUpperCase(),
-                                style: const TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w800,
-                                    color: AppColors.textLight,
-                                    letterSpacing: .6))),
-                        Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: Categories.all
-                                .where((c) => c.group == g)
-                                .map((c) {
-                              final sel = _selectedCats.contains(c.id);
-                              return CatChip(
-                                  emoji: c.emoji,
-                                  name: c.name,
-                                  categoryId: c.id,
-                                  color: c.color,
-                                  selected: sel,
-                                  onTap: () => setState(() => sel
-                                      ? _selectedCats.remove(c.id)
-                                      : _selectedCats.add(c.id)));
-                            }).toList()),
-                      ],
-                    ])),
+                  child: ProfessionPicker(
+                    selected: _selectedCats,
+                    onToggle: (id) => setState(() {
+                      if (_selectedCats.contains(id)) {
+                        _selectedCats.remove(id);
+                      } else {
+                        _selectedCats.add(id);
+                      }
+                    }),
+                  ),
+                ),
               ),
               const SizedBox(height: 24),
               SizedBox(
@@ -303,16 +285,17 @@ class _CompanyDashboard extends StatelessWidget {
                                   onPressed: () => Navigator.push(
                                       context,
                                       MaterialPageRoute(
-                                          builder: (_) => const PixScreen(
-                                              amount: 149.90,
-                                              desc:
-                                                  'Upgrade Plano Profissional - Empresa'))),
+                                          builder: (_) => Scaffold(
+                                              appBar: AppBar(
+                                                  title: const Text(
+                                                      'Planos Comerciais')),
+                                              body: const PlansScreen()))),
                                   style: ElevatedButton.styleFrom(
                                       backgroundColor: AppColors.gold,
                                       foregroundColor: AppColors.textDark,
                                       padding: const EdgeInsets.symmetric(
                                           horizontal: 12, vertical: 6)),
-                                  child: const Text('Upgrade',
+                                  child: const Text('Ver planos',
                                       style: TextStyle(
                                           fontSize: 11,
                                           fontWeight: FontWeight.w800))),
@@ -326,10 +309,12 @@ class _CompanyDashboard extends StatelessWidget {
                       value: '${company.teamSize}',
                       label: 'Equipe',
                       color: AppColors.primary),
-                  const StatCard(
-                      value: '0',
-                      label: 'Leads no mês',
-                      color: AppColors.secondary),
+                  StatCard(
+                      value: company.active ? 'Ativa' : 'Inativa',
+                      label: 'Status',
+                      color: company.active
+                          ? AppColors.secondary
+                          : AppColors.warning),
                   StatCard(
                       value: '${company.categories.length}',
                       label: 'Categorias',
@@ -375,27 +360,194 @@ class _CompanyDashboard extends StatelessWidget {
                       '🏷️',
                       'Categorias de atuação',
                       '${company.categories.length} categorias ativas',
-                      () => snack(context,
-                          'Para alterar suas categorias, fale com o suporte pela Central de Ajuda.',
-                          bg: AppColors.primary)),
+                      () => _editCategories(context)),
                   _menuCard(
                       '💳',
-                      'Assinatura',
-                      'Plano ${company.planLabel}',
+                      'Planos e destaque regional',
+                      'Modalidade ${company.planLabel}',
                       () => Navigator.push(
                           context,
                           MaterialPageRoute(
-                              builder: (_) => const WalletScreen()))),
+                              builder: (_) => Scaffold(
+                                  appBar: AppBar(
+                                      title: const Text('Planos Comerciais')),
+                                  body: const PlansScreen())))),
                   _menuCard(
                       '⚙️',
                       'Dados da empresa',
-                      company.cnpj,
-                      () => snack(context,
-                          'Para alterar CNPJ ou razão social, fale com o suporte pela Central de Ajuda.',
-                          bg: AppColors.primary)),
+                      '${company.city}/${company.state} · ${company.cnpj}',
+                      () => _editCompanyData(context)),
                 ]))),
         const SliverToBoxAdapter(child: SizedBox(height: 40)),
       ]);
+
+  void _editCompanyData(BuildContext context) {
+    final nameCtrl = TextEditingController(text: company.name);
+    final emailCtrl = TextEditingController(text: company.email);
+    final phoneCtrl = TextEditingController(text: company.phone);
+    final cityCtrl = TextEditingController(text: company.city);
+    final stateCtrl = TextEditingController(text: company.state);
+    bool saving = false;
+    showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        builder: (sheetCtx) => StatefulBuilder(
+              builder: (_, setModal) => Padding(
+                padding: EdgeInsets.fromLTRB(20, 20, 20,
+                    MediaQuery.of(sheetCtx).viewInsets.bottom + 24),
+                child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Editar dados da empresa',
+                          style: TextStyle(
+                              fontSize: 18, fontWeight: FontWeight.w800)),
+                      const SizedBox(height: 4),
+                      Text(
+                          'CNPJ ${company.cnpj} preservado · Alterações não removem equipe, status ou categorias.',
+                          style: const TextStyle(
+                              fontSize: 11, color: AppColors.textLight)),
+                      const SizedBox(height: 14),
+                      TextField(
+                          controller: nameCtrl,
+                          decoration: const InputDecoration(
+                              labelText: 'Nome da empresa')),
+                      const SizedBox(height: 10),
+                      TextField(
+                          controller: emailCtrl,
+                          keyboardType: TextInputType.emailAddress,
+                          decoration: const InputDecoration(
+                              labelText: 'E-mail comercial')),
+                      const SizedBox(height: 10),
+                      TextField(
+                          controller: phoneCtrl,
+                          keyboardType: TextInputType.phone,
+                          decoration:
+                              const InputDecoration(labelText: 'Telefone')),
+                      const SizedBox(height: 10),
+                      Row(children: [
+                        Expanded(
+                            child: TextField(
+                                controller: cityCtrl,
+                                decoration: const InputDecoration(
+                                    labelText: 'Cidade'))),
+                        const SizedBox(width: 10),
+                        SizedBox(
+                            width: 80,
+                            child: TextField(
+                                controller: stateCtrl,
+                                maxLength: 2,
+                                decoration: const InputDecoration(
+                                    labelText: 'UF', counterText: ''))),
+                      ]),
+                      const SizedBox(height: 16),
+                      SizedBox(
+                          width: double.infinity,
+                          child: ElevatedButton(
+                              onPressed: saving
+                                  ? null
+                                  : () async {
+                                      if (nameCtrl.text.trim().isEmpty) return;
+                                      setModal(() => saving = true);
+                                      try {
+                                        await FS.updateCompanyProfile(
+                                            company.id, {
+                                          'name': nameCtrl.text.trim(),
+                                          'email': emailCtrl.text.trim(),
+                                          'phone': phoneCtrl.text.trim(),
+                                          'city': cityCtrl.text.trim(),
+                                          'state': stateCtrl.text
+                                              .trim()
+                                              .toUpperCase(),
+                                        });
+                                        if (sheetCtx.mounted) {
+                                          Navigator.pop(sheetCtx);
+                                          snack(context,
+                                              'Dados da empresa atualizados sem perda de histórico.',
+                                              bg: AppColors.secondary);
+                                        }
+                                      } catch (_) {
+                                        setModal(() => saving = false);
+                                        if (sheetCtx.mounted) {
+                                          snack(context,
+                                              'Não foi possível salvar os dados.',
+                                              bg: AppColors.error);
+                                        }
+                                      }
+                                    },
+                              child: Text(saving ? 'Salvando...' : 'Salvar'))),
+                    ]),
+              ),
+            ));
+  }
+
+  void _editCategories(BuildContext context) {
+    final selected = Set<String>.from(company.categories);
+    bool saving = false;
+    showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        builder: (sheetCtx) => StatefulBuilder(
+              builder: (_, setModal) => Padding(
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+                child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('Categorias de atuação',
+                          style: TextStyle(
+                              fontSize: 18, fontWeight: FontWeight.w800)),
+                      const SizedBox(height: 10),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 380),
+                        child: SingleChildScrollView(
+                          child: ProfessionPicker(
+                            selected: selected,
+                            onToggle: (id) => setModal(() {
+                              if (selected.contains(id)) {
+                                selected.remove(id);
+                              } else {
+                                selected.add(id);
+                              }
+                            }),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      SizedBox(
+                          width: double.infinity,
+                          child: ElevatedButton(
+                              onPressed: saving || selected.isEmpty
+                                  ? null
+                                  : () async {
+                                      setModal(() => saving = true);
+                                      try {
+                                        await FS.updateCompanyProfile(
+                                            company.id, {
+                                          'categories': selected.toList(),
+                                        });
+                                        if (sheetCtx.mounted) {
+                                          Navigator.pop(sheetCtx);
+                                          snack(context,
+                                              'Categorias atualizadas com sucesso.',
+                                              bg: AppColors.secondary);
+                                        }
+                                      } catch (_) {
+                                        setModal(() => saving = false);
+                                        if (sheetCtx.mounted) {
+                                          snack(context,
+                                              'Não foi possível salvar as categorias.',
+                                              bg: AppColors.error);
+                                        }
+                                      }
+                                    },
+                              child: Text(saving
+                                  ? 'Salvando...'
+                                  : 'Salvar categorias'))),
+                    ]),
+              ),
+            ));
+  }
 
   Widget _menuCard(String icon, String title, String sub, VoidCallback onTap) =>
       Container(

@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import '../../core/auth/access_control.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/catalog/service_catalog.dart';
 import '../../core/constants/app_constants.dart';
+import '../../features/home/home_layout.dart';
+import '../../shared/widgets/official_icon.dart';
 import '../../core/constants/app_assets.dart';
 import '../../core/utils/chat_nav.dart';
 import '../../core/utils/demo_data.dart';
@@ -13,6 +16,7 @@ import '../../shared/widgets/c360_ui.dart';
 import '../tia/order_detail_panel.dart';
 import '../../shared/widgets/widgets.dart';
 import '../resolve/resolve_screen.dart';
+import '../marketplace/marketplace_orders_screen.dart';
 
 // ─────────────────────────────────────────────────────────────
 // FAVORITES SCREEN (Vol.3/Vol.5: coleção favorites)
@@ -71,10 +75,13 @@ class FavoritesScreen extends StatelessWidget {
               itemCount: favs.length,
               itemBuilder: (_, i) {
                 final p = favs[i];
-                final catName = p.categories.isNotEmpty
-                    ? (Categories.byId(p.categories.first)?.name ??
-                        p.categories.first)
-                    : 'Profissional';
+                final profession = p.categories.isNotEmpty
+                    ? ServiceCatalog.professionById(p.categories.first)
+                    : null;
+                final catName = profession?.name ??
+                    (p.categories.isNotEmpty
+                        ? p.categories.first
+                        : 'Profissional');
                 return Dismissible(
                   key: Key(p.id),
                   direction: DismissDirection.endToStart,
@@ -101,6 +108,15 @@ class FavoritesScreen extends StatelessWidget {
                     isOnline: p.modalities.contains('online'),
                     photo: p.photoUrl,
                     providerId: p.id,
+                    emblem: profession == null
+                        ? null
+                        : OfficialIcon(
+                            label: profession.name,
+                            assetPath: profession.asset256,
+                            pendingArt: profession.asset == null,
+                            tier: IconTier.list,
+                            caption: true,
+                          ),
                     onTap: () => Navigator.pushNamed(
                             context, Routes.requestService,
                             arguments: {
@@ -428,6 +444,14 @@ class _MyOrdersState extends State<MyOrdersScreen> {
   }
 
   Widget _actions(BuildContext context, OrderModel order) {
+    if (order.category == 'marketplace') {
+      return IconButton(
+        tooltip: 'Abrir reservas do marketplace',
+        icon: const Icon(Icons.receipt_long_outlined),
+        onPressed: () => Navigator.push(context, MaterialPageRoute(
+            builder: (_) => const MarketplaceOrdersScreen())),
+      );
+    }
     return PopupMenuButton<String>(
       icon: const Icon(Icons.more_horiz_rounded),
       onSelected: (v) {
@@ -568,40 +592,74 @@ class _RequestServiceState extends State<RequestServiceScreen> {
     });
   }
 
+  String? _clientRequestId;
+
+  String _ensureRequestId() {
+    return _clientRequestId ??=
+        'srv_${DateTime.now().microsecondsSinceEpoch}';
+  }
+
   Future<void> _submit() async {
+    if (_loading) return;
     if (!await ensureSignedIn(context)) return;
     if (!mounted || !_form.currentState!.validate()) return;
     setState(() => _loading = true);
+    final reqKey = _ensureRequestId();
 
-    final orderId = await FS.createOrder({
-      'providerId': widget.providerId,
-      'category': widget.category,
-      'title': _title.text.trim(),
-      'description': _description.text.trim(),
-      'address': _address.text.trim(),
-      'urgent': _urgent,
-    });
+    try {
+      final orderId = await FS.createOrder(
+        {
+          'providerId': widget.providerId,
+          'category': widget.category,
+          'title': _title.text.trim(),
+          'description': _description.text.trim(),
+          'address': _address.text.trim(),
+          'urgent': _urgent,
+        },
+        clientRequestId: reqKey,
+      );
 
-    final roomId = await FS.getOrCreateRoom(widget.providerId);
-    await FS.sendMessage(
-        roomId: roomId,
-        senderName: 'Você',
-        text:
-            '📋 Nova solicitação: ${_title.text.trim()}\n${_description.text.trim()}');
-    await FS.pushNotif(widget.providerId, '📋 Nova solicitação de serviço',
-        _title.text.trim(), 'order');
+      String? roomId;
+      try {
+        roomId = await FS.getOrCreateRoom(widget.providerId);
+        await FS.sendMessage(
+            roomId: roomId,
+            senderName: 'Você',
+            text:
+                '📋 Nova solicitação: ${_title.text.trim()}\n${_description.text.trim()}');
+      } catch (e) {
+        debugPrint('RequestServiceScreen chat notice: $e');
+      }
+      try {
+        await FS.pushNotif(widget.providerId, '📋 Nova solicitação de serviço',
+            _title.text.trim(), 'order');
+      } catch (e) {
+        debugPrint('RequestServiceScreen pushNotif: $e');
+      }
 
-    if (!mounted) return;
-    setState(() => _loading = false);
-    snack(context, '✅ Solicitação enviada! Acompanhe pelo chat.',
-        bg: AppColors.secondary);
-    Navigator.pop(context);
-    Navigator.pushNamed(context, Routes.chat, arguments: {
-      'roomId': roomId,
-      'id': widget.providerId,
-      'name': widget.providerName,
-      'orderId': orderId
-    });
+      _clientRequestId = null;
+      if (!mounted) return;
+      setState(() => _loading = false);
+      snack(context, '✅ Solicitação enviada! Acompanhe pelo chat.',
+          bg: AppColors.secondary);
+      Navigator.pop(context);
+      if (roomId != null) {
+        Navigator.pushNamed(context, Routes.chat, arguments: {
+          'roomId': roomId,
+          'id': widget.providerId,
+          'name': widget.providerName,
+          'orderId': orderId
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      snack(
+        context,
+        'Falha ao enviar solicitação. Tente novamente sem risco de duplicar.',
+        bg: AppColors.error,
+      );
+    }
   }
 
   @override
@@ -623,20 +681,26 @@ class _RequestServiceState extends State<RequestServiceScreen> {
                             r: 14),
                         const SizedBox(width: 12),
                         Expanded(
-                            child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                              Text(widget.providerName,
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w800,
-                                      fontSize: 15)),
-                              Text(
-                                  Categories.byId(widget.category)?.name ??
-                                      widget.category,
-                                  style: const TextStyle(
-                                      fontSize: 12,
-                                      color: AppColors.textLight)),
-                            ])),
+                            child: Text(widget.providerName,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 15))),
+                        const SizedBox(width: 12),
+                        OfficialIcon(
+                          label: ServiceCatalog.labelOf(widget.category),
+                          assetPath: ServiceCatalog.professionById(
+                                      widget.category)
+                                  ?.asset256 ??
+                              ServiceCatalog.categoryById(widget.category)
+                                  ?.asset256,
+                          pendingArt: (ServiceCatalog.professionById(
+                                      widget.category)
+                                  ?.asset ??
+                              ServiceCatalog.categoryById(widget.category)
+                                  ?.asset) ==
+                              null,
+                          tier: IconTier.subcategory,
+                        ),
                       ])),
                   const SizedBox(height: 20),
                   TextFormField(
