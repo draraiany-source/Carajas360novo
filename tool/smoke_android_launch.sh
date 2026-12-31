@@ -82,7 +82,7 @@ fi
 "$adb" -s "$serial" shell dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' > "$tmp/resumed.txt" || true
 grep -F "$pkg/" "$tmp/resumed.txt" || { echo "FAIL: app não está em primeiro plano"; exit 1; }
 "$adb" -s "$serial" logcat -d -s flutter > "$tmp/flutter.log"
-grep -F 'Firebase emuladores: Auth/Firestore/Storage em 10.0.2.2' "$tmp/flutter.log" || { tail -40 "$tmp/flutter.log"; echo "FAIL: Firebase demo não inicializado"; exit 1; }
+grep -Eq 'Firebase emuladores: Auth/Firestore em 10\.0\.2\.2 \(9099/8080\) · backend=(contabo|functions-emulator)' "$tmp/flutter.log" || { tail -40 "$tmp/flutter.log"; echo "FAIL: Firebase demo não inicializado"; exit 1; }
 if grep -q 'Firebase nao configurado' "$tmp/flutter.log"; then echo "FAIL: fallback Firebase"; exit 1; fi
 "$adb" -s "$serial" exec-out screencap -p > "$tmp/launch.png"
 python3 - "$tmp/launch.png" <<'PY'

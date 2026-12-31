@@ -37,5 +37,29 @@ class ApkTest(TestCase):
             with self.assertRaises(RuntimeError):
                 locate_apkanalyzer()
 
+    def test_smoke_android_launch_recognizes_zero_blaze_and_rejects_invalid(self):
+        import re
+        script = (Path(__file__).resolve().parent / "smoke_android_launch.sh").read_text(encoding="utf-8")
+        m = re.search(r"grep -Eq '(Firebase emuladores:[^']+)'", script)
+        self.assertIsNotNone(m, "Regex de validação Firebase demo ausente em smoke_android_launch.sh")
+        pattern = re.compile(m.group(1))
+        self.assertRegex(
+            "12-31 00:56:39.948  2490  2490 I flutter : Firebase emuladores: Auth/Firestore em 10.0.2.2 (9099/8080) · backend=contabo",
+            pattern,
+        )
+        self.assertRegex(
+            "12-31 00:56:39.948  2490  2490 I flutter : Firebase emuladores: Auth/Firestore em 10.0.2.2 (9099/8080) · backend=functions-emulator",
+            pattern,
+        )
+        self.assertNotRegex(
+            "I flutter : Firebase emuladores: Auth/Firestore em 127.0.0.1 (9099/8080) · backend=contabo",
+            pattern,
+        )
+        self.assertNotRegex(
+            "I flutter : Firebase emuladores: Auth/Firestore em 10.0.2.2 (9099/8080) · backend=desconhecido",
+            pattern,
+        )
+        self.assertNotRegex("I flutter : Firebase nao configurado", pattern)
+
 if __name__ == "__main__":
     main()
