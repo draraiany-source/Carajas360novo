@@ -408,17 +408,96 @@ class FS {
     }
   }
 
+  /// Envia arquivo ao armazenamento persistente privado/público na VPS Contabo (sem Firebase Storage/Blaze).
+  static Future<String?> _uploadToContaboStorage({
+    required String scope,
+    required String targetId,
+    String kind = '',
+    required Uint8List bytes,
+    required String fileName,
+  }) async {
+    final token = await AuthService.current?.getIdToken();
+    if (token == null || token.isEmpty) {
+      throw StateError('Autenticação obrigatória para enviar arquivos.');
+    }
+    final uri = Uri.parse(RuntimeConfig.resolveApiPath('/api/storage/upload'));
+    final res = await http
+        .post(
+          uri,
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer $token',
+          },
+          body: jsonEncode({
+            'scope': scope,
+            'targetId': targetId,
+            if (kind.isNotEmpty) 'kind': kind,
+            'fileName': fileName,
+            'base64': base64Encode(bytes),
+          }),
+        )
+        .timeout(const Duration(seconds: 45));
+    final body = jsonDecode(res.body);
+    if (res.statusCode != 200 || body is! Map || body['result'] is! Map) {
+      final msg = (body is Map && body['error'] is Map)
+          ? (body['error']['message']?.toString() ?? 'Falha no upload.')
+          : 'Falha no upload (${res.statusCode}).';
+      throw StateError(msg);
+    }
+    final rawUrl = body['result']['url']?.toString() ?? '';
+    if (rawUrl.isEmpty) return null;
+    if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
+      return rawUrl;
+    }
+    return RuntimeConfig.resolveApiPath(rawUrl);
+  }
+
+  /// Gera URL assinada temporária (HMAC) para leitura de mídia privada na VPS Contabo.
+  static Future<String?> signPrivateMediaUrl(String relPath, {int ttlSec = 600}) async {
+    final token = await AuthService.current?.getIdToken();
+    if (token == null || token.isEmpty) return null;
+    final uri = Uri.parse(RuntimeConfig.resolveApiPath('/api/storage/sign'));
+    final res = await http
+        .post(
+          uri,
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer $token',
+          },
+          body: jsonEncode({'path': relPath, 'ttlSec': ttlSec}),
+        )
+        .timeout(const Duration(seconds: 15));
+    if (res.statusCode != 200) return null;
+    final body = jsonDecode(res.body);
+    final rawUrl = (body is Map && body['result'] is Map)
+        ? body['result']['url']?.toString()
+        : null;
+    if (rawUrl == null || rawUrl.isEmpty) return null;
+    return rawUrl.startsWith('http') ? rawUrl : RuntimeConfig.resolveApiPath(rawUrl);
+  }
+
   // Upload de foto de perfil do usuário (Vol.3: Cadastro de
-  // Clientes). Usa bytes (putData) para funcionar no Web e no mobile.
+  // Clientes). Usa bytes (putData/base64) para funcionar no Web e no mobile.
   static Future<String?> uploadUserPhoto(Uint8List bytes, String fileName) async {
     if (_uid == null) return null;
     try {
-      final ext = _extOf(fileName);
-      final ref = FirebaseStorage.instance.ref().child(
-          'users/$_uid/photo/${DateTime.now().millisecondsSinceEpoch}.$ext');
-      await ref.putData(bytes, _metaFor(fileName));
-      final url = await ref.getDownloadURL();
-      await updateUser({'photoUrl': url});
+      final String? url;
+      if (RuntimeConfig.useSelfHostedStorage) {
+        url = await _uploadToContaboStorage(
+          scope: 'users',
+          targetId: _uid!,
+          kind: 'photo',
+          bytes: bytes,
+          fileName: fileName,
+        );
+      } else {
+        final ext = _extOf(fileName);
+        final ref = FirebaseStorage.instance.ref().child(
+            'users/$_uid/photo/${DateTime.now().millisecondsSinceEpoch}.$ext');
+        await ref.putData(bytes, _metaFor(fileName));
+        url = await ref.getDownloadURL();
+      }
+      if (url != null) await updateUser({'photoUrl': url});
       return url;
     } catch (e) {
       debugPrint('Upload de foto de perfil falhou: $e');
@@ -807,6 +886,14 @@ class FS {
       Uint8List bytes, String fileName, String roomId) async {
     if (_uid == null) return null;
     try {
+      if (RuntimeConfig.useSelfHostedStorage) {
+        return await _uploadToContaboStorage(
+          scope: 'chat_media',
+          targetId: roomId,
+          bytes: bytes,
+          fileName: fileName,
+        );
+      }
       final ext = _extOf(fileName);
       final ref = FirebaseStorage.instance.ref().child(
           'chat_media/$roomId/${DateTime.now().millisecondsSinceEpoch}.$ext');
@@ -818,15 +905,22 @@ class FS {
     }
   }
 
-  // Upload de documentos do cadastro de prestador (foto de perfil,
-  // documento de identidade, selfie de validação, certificados —
-  // Vol.3: Cadastro de Profissionais). O campo `kind` organiza os
-  // arquivos em subpastas dentro de providers/{uid}/.
+  // Upload de foto pública do prestador (documentos de identidade usam
+  // exclusivamente submitProviderDocuments com isolamento privado).
   static Future<String?> uploadProviderFile(
       Uint8List bytes, String fileName, String kind) async {
     if (_uid == null) return null;
     try {
       if (kind != 'photo') throw StateError('Envie documentos pelo fluxo privado.');
+      if (RuntimeConfig.useSelfHostedStorage) {
+        return await _uploadToContaboStorage(
+          scope: 'providers',
+          targetId: _uid!,
+          kind: kind,
+          bytes: bytes,
+          fileName: fileName,
+        );
+      }
       final ext = _extOf(fileName);
       final ref = FirebaseStorage.instance.ref().child(
           'providers/$_uid/$kind/${DateTime.now().millisecondsSinceEpoch}.$ext');
@@ -1327,20 +1421,33 @@ class FS {
             : StoreModel.fromMap(s.docs.first.id, s.docs.first.data()));
   }
 
-  /// Envia logo ou banner da loja para o Storage e grava a URL.
+  /// Envia logo ou banner da loja para o Storage Contabo (ou emulador local) e grava a URL.
   /// [kind] deve ser 'logo' ou 'banner'.
   static Future<String?> uploadStoreImage(
       String storeId, Uint8List bytes, String fileName, String kind) async {
     if (_uid == null) return null;
     try {
-      final ext = _extOf(fileName);
-      final ref = FirebaseStorage.instance.ref().child(
-          'stores/$storeId/$kind/${DateTime.now().millisecondsSinceEpoch}.$ext');
-      await ref.putData(bytes, _metaFor(fileName));
-      final url = await ref.getDownloadURL();
-      await _db.collection(Col.stores).doc(storeId).set(
-          {kind == 'logo' ? 'logoUrl' : 'bannerUrl': url},
-          SetOptions(merge: true));
+      final String? url;
+      if (RuntimeConfig.useSelfHostedStorage) {
+        url = await _uploadToContaboStorage(
+          scope: 'stores',
+          targetId: storeId,
+          kind: kind,
+          bytes: bytes,
+          fileName: fileName,
+        );
+      } else {
+        final ext = _extOf(fileName);
+        final ref = FirebaseStorage.instance.ref().child(
+            'stores/$storeId/$kind/${DateTime.now().millisecondsSinceEpoch}.$ext');
+        await ref.putData(bytes, _metaFor(fileName));
+        url = await ref.getDownloadURL();
+      }
+      if (url != null) {
+        await _db.collection(Col.stores).doc(storeId).set(
+            {kind == 'logo' ? 'logoUrl' : 'bannerUrl': url},
+            SetOptions(merge: true));
+      }
       return url;
     } catch (e) {
       debugPrint('Upload de imagem da loja falhou: $e');
@@ -1458,6 +1565,14 @@ class FS {
       String rentalId, Uint8List bytes, String fileName) async {
     if (_uid == null) return null;
     try {
+      if (RuntimeConfig.useSelfHostedStorage) {
+        return await _uploadToContaboStorage(
+          scope: 'rentals',
+          targetId: rentalId,
+          bytes: bytes,
+          fileName: fileName,
+        );
+      }
       final ext = _extOf(fileName);
       final ref = FirebaseStorage.instance.ref().child(
           'rentals/$rentalId/${DateTime.now().millisecondsSinceEpoch}.$ext');
@@ -2211,14 +2326,18 @@ class FS {
 abstract final class CloudFn {
   static String get projectId =>
       DefaultFirebaseOptions.currentPlatform.projectId;
-  static String get base =>
-      'https://us-central1-$projectId.cloudfunctions.net';
+  static String get base => RuntimeConfig.useSelfHostedBackend
+      ? RuntimeConfig.resolveApiPath('/api/fn')
+      : 'https://us-central1-$projectId.cloudfunctions.net';
 
   static FirebaseFunctions get _fn =>
       FirebaseFunctions.instanceFor(region: 'us-central1');
 
   static Future<Map<String, dynamic>> call(
       String name, [Map<String, dynamic>? data]) async {
+    if (RuntimeConfig.useSelfHostedBackend) {
+      return _callSelfHosted(name, data ?? const {});
+    }
     try {
       final result = await _fn.httpsCallable(name).call(data ?? {});
       final raw = result.data;
@@ -2230,6 +2349,54 @@ abstract final class CloudFn {
       throw CloudCallException(e.message ?? 'Falha na operação',
           code: e.code);
     }
+  }
+
+  static Future<Map<String, dynamic>> _callSelfHosted(
+      String name, Map<String, dynamic> data) async {
+    final token = await AuthService.current?.getIdToken();
+    final uri = Uri.parse(
+        RuntimeConfig.resolveApiPath('/api/fn/${Uri.encodeComponent(name)}'));
+    final http.Response res;
+    try {
+      res = await http
+          .post(
+            uri,
+            headers: {
+              'Content-Type': 'application/json',
+              if (token != null && token.isNotEmpty)
+                'Authorization': 'Bearer $token',
+            },
+            body: jsonEncode({'data': data}),
+          )
+          .timeout(const Duration(seconds: 60));
+    } catch (e) {
+      throw CloudCallException('Erro de conexão com o servidor: $e',
+          code: 'unavailable');
+    }
+    dynamic decoded;
+    try {
+      decoded = jsonDecode(res.body);
+    } catch (_) {
+      decoded = null;
+    }
+    if (res.statusCode != 200) {
+      final errObj = decoded is Map ? decoded['error'] : null;
+      final code = errObj is Map
+          ? (errObj['status']?.toString().toLowerCase().replaceAll('_', '-') ??
+              'internal')
+          : 'internal';
+      final msg = errObj is Map
+          ? (errObj['message']?.toString() ?? 'Falha na operação')
+          : 'Falha na operação (HTTP ${res.statusCode})';
+      throw CloudCallException(msg, code: code);
+    }
+    final raw = decoded is Map && decoded.containsKey('result')
+        ? decoded['result']
+        : decoded;
+    if (raw is Map) {
+      return Map<String, dynamic>.from(raw);
+    }
+    return {'data': raw};
   }
 }
 

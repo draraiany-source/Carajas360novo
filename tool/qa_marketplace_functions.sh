@@ -14,4 +14,6 @@ assert json.loads(pathlib.Path('.firebaserc').read_text())['projects']['default'
 PY
 node --test functions/marketplace-callable-check.test.js functions/orderExpiry.test.js
 npm --prefix functions ci --ignore-scripts --no-audit --no-fund
+npm --prefix functions test
 npx --yes --package firebase-tools@14.22.0 firebase emulators:exec --only auth,firestore,functions --project demo-carajas360 'env -u FIREBASE_CONFIG RUN_MARKETPLACE_CALLABLE=1 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 node functions/marketplace-callable-check.js'
+npx --yes --package firebase-tools@14.22.0 firebase emulators:exec --only auth,firestore --project demo-carajas360 'env -u FIREBASE_CONFIG RUN_CONTABO_BACKEND_QA=1 FUNCTIONS_EMULATOR=true AI_360_ENABLED=false FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 node functions/contabo-backend-emulator-check.js'

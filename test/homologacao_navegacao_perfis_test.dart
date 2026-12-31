@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:servico_conecta/core/auth/access_control.dart';
 import 'package:servico_conecta/core/catalog/service_catalog.dart';
+import 'package:servico_conecta/core/constants/runtime_config.dart';
 import 'package:servico_conecta/core/theme/app_colors.dart';
 import 'package:servico_conecta/core/theme/app_theme.dart';
 import 'package:servico_conecta/features/admin/admin_screen.dart';
@@ -223,5 +224,30 @@ void main() {
     expect(gitignore.contains('android/key.properties'), isTrue);
     expect(gitignore.contains('*.jks'), isTrue);
     expect(File('deploy/PUBLICACAO_LOJAS_ANDROID_IOS.md').existsSync(), isTrue);
+  });
+
+  test('Arquitetura sem plano Blaze (Firebase Spark + Backend/Storage Contabo): artefatos e RuntimeConfig íntegros', () {
+    expect(RuntimeConfig.resolveApiPath('/api/healthz'), '/api/healthz');
+    expect(RuntimeConfig.resolveApiPath('api/fn/central360AiStatus'), '/api/fn/central360AiStatus');
+    expect(RuntimeConfig.useSelfHostedBackend, isFalse); // APP_ENV=local sem BACKEND_MODE=contabo preserva fallback emuladores
+
+    expect(File('functions/server.js').existsSync(), isTrue);
+    expect(File('functions/storage/contaboStorage.js').existsSync(), isTrue);
+    expect(File('deploy/Dockerfile.api').existsSync(), isTrue);
+    expect(File('deploy/env.homolog.example').existsSync(), isTrue);
+    expect(File('deploy/ARQUITETURA_SEM_BLAZE_CONTABO.md').existsSync(), isTrue);
+
+    final compose = File('deploy/docker-compose.homolog.yml').readAsStringSync();
+    expect(compose.contains('carajas360-hml-api'), isTrue);
+    expect(compose.contains('carajas360_hml_storage:/data/storage'), isTrue);
+    expect(compose.contains('BACKEND_MODE'), isTrue);
+
+    final nginx = File('deploy/nginx.conf').readAsStringSync();
+    expect(nginx.contains('location ^~ /api/'), isTrue);
+    expect(nginx.contains('proxy_pass http://carajas360-hml-api:8080;'), isTrue);
+
+    final sparkScript = File('deploy/configure-firebase-homolog.sh').readAsStringSync();
+    expect(sparkScript.contains('--only firestore:rules,firestore:indexes'), isTrue);
+    expect(sparkScript.contains('storage,functions'), isFalse);
   });
 }

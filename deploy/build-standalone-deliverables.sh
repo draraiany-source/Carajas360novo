@@ -27,11 +27,13 @@ git -C "$ROOT" archive --format=tar.gz --prefix="carajas360-source-${SHA_SHORT}/
 cp "$OUT_DIR/$SRC_FILE" "$OUT_DIR/carajas360-codigo-fonte-latest.tar.gz"
 (cd "$OUT_DIR" && sha256sum "$SRC_FILE" > "${SRC_FILE}.sha256" && sha256sum carajas360-codigo-fonte-latest.tar.gz > carajas360-codigo-fonte-latest.tar.gz.sha256)
 
-# 3. Manual consolidado separado (Instalação Contabo + Theo Handoff + iPhone + Publicação Lojas)
+# 3. Manual consolidado separado (Arquitetura Sem Blaze + Instalação Contabo + Theo Handoff + iPhone + Publicação Lojas)
 MANUAL="$OUT_DIR/carajas360-manual-instalacao-reversao-e-lojas.md"
 {
   echo "# Pacote de Manuais — Carajás 360 | Grupo 360 Tech (${SHA_SHORT} · ${STAMP})"
   echo ""
+  cat "$ROOT/deploy/ARQUITETURA_SEM_BLAZE_CONTABO.md"
+  echo -e "\n---\n"
   cat "$ROOT/deploy/CONTABO_THEO_HANDOFF.md"
   echo -e "\n---\n"
   cat "$ROOT/deploy/PROCEDIMENTO_INSTALACAO_E_REVERSAO.md"
@@ -42,7 +44,7 @@ MANUAL="$OUT_DIR/carajas360-manual-instalacao-reversao-e-lojas.md"
 } > "$MANUAL"
 (cd "$OUT_DIR" && sha256sum "$(basename "$MANUAL")" > "$(basename "$MANUAL").sha256")
 
-# 4. Evidências QA separadas (Matriz 360 Control + capturas PNG + checklist)
+# 4. Evidências QA separadas (Matriz 360 Control + capturas PNG + checklist + env template)
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 EV_ROOT="$STAGE/carajas360-evidencias-${SHA_SHORT}"
@@ -50,6 +52,8 @@ mkdir -p "$EV_ROOT/screenshots"
 cp "$ROOT/deploy/MATRIZ_GRUPO360_360CONTROL.json" "$EV_ROOT/"
 cp "$ROOT/deploy/HOMOLOGACAO_IPHONE_CHECKLIST.md" "$EV_ROOT/"
 cp "$ROOT/deploy/CONTABO_THEO_HANDOFF.md" "$EV_ROOT/"
+cp "$ROOT/deploy/ARQUITETURA_SEM_BLAZE_CONTABO.md" "$EV_ROOT/"
+cp "$ROOT/deploy/env.homolog.example" "$EV_ROOT/"
 if [[ -n "$SCREENSHOTS_DIR" && -d "$SCREENSHOTS_DIR" ]]; then
   cp -a "$SCREENSHOTS_DIR"/*.png "$EV_ROOT/screenshots/" 2>/dev/null || true
 fi

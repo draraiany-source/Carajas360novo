@@ -13,7 +13,9 @@ const policy = require('./orderPolicy');
 const { realPaymentsEnabled, realIntegrationsAllowed, realPushEnabled, marketplaceSimulationEnabled } = require('./environmentPolicy');
 const tia = require('./ai/handlers');
 
-admin.initializeApp();
+if (!admin.apps.length) {
+  admin.initializeApp();
+}
 const db = admin.firestore();
 
 const REGION = 'us-central1';

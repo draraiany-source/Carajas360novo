@@ -6,6 +6,8 @@ WORKDIR /app
 
 ARG APP_ENV=homolog
 ARG FIREBASE_HOMOLOG_PROJECT=""
+ARG BACKEND_MODE=contabo
+ARG API_BASE_URL=""
 ARG TRACKING_MAP_ENABLED=false
 ARG APP_CHECK_ENABLED=false
 ARG APP_CHECK_WEB_SITE_KEY=""
@@ -17,6 +19,8 @@ COPY . .
 RUN flutter build web --release \
     --dart-define=APP_ENV=${APP_ENV} \
     --dart-define=FIREBASE_HOMOLOG_PROJECT=${FIREBASE_HOMOLOG_PROJECT} \
+    --dart-define=BACKEND_MODE=${BACKEND_MODE} \
+    --dart-define=API_BASE_URL=${API_BASE_URL} \
     --dart-define=TRACKING_MAP_ENABLED=${TRACKING_MAP_ENABLED} \
     --dart-define=APP_CHECK_ENABLED=${APP_CHECK_ENABLED} \
     --dart-define=APP_CHECK_WEB_SITE_KEY=${APP_CHECK_WEB_SITE_KEY}

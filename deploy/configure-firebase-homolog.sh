@@ -77,8 +77,10 @@ fi
 echo "PASS: lib/firebase_options.dart configurado exclusivamente para $PROJECT_ID"
 
 if [[ "$DO_DEPLOY" == "true" ]]; then
+  # Plano Spark gratuito (R$ 0): implanta apenas Firestore Rules e Indexes.
+  # Backend (/api/fn/*) e Storage (/api/storage/*) rodam em container próprio na VPS Contabo.
   firebase deploy \
     --project "$PROJECT_ID" \
-    --only firestore:rules,firestore:indexes,storage,functions
-  echo "PASS: rules, indexes, storage e functions implantados somente em $PROJECT_ID"
+    --only firestore:rules,firestore:indexes
+  echo "PASS: firestore:rules e firestore:indexes (plano Spark gratuito, sem Blaze) implantados somente em $PROJECT_ID"
 fi

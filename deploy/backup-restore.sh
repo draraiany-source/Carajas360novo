@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
-# Backup e recuperação verificados com SHA-256 para Carajás 360 (homologação / emulador).
+# Backup e recuperação verificados com SHA-256 para Carajás 360 (homologação / Contabo VPS).
+# Suporta:
+#   - Exportação de banco de dados (BACKUP_SOURCE_DIR — ex.: exportação Firestore/Auth)
+#   - Volume persistente Contabo (STORAGE_SOURCE_DIR — ex.: /data/storage do carajas360-hml-api)
+#   - Backup combinado (ambos no mesmo arquivo .tar.gz com manifest.json e SHA-256)
+#
 # Trava fail-closed: recusa operar em produção (carajas360-a17c5) sem confirmação explícita
 # fora de scripts automatizados. Nunca apaga backups anteriores.
 
@@ -21,15 +26,56 @@ fi
 
 case "$ACTION" in
   backup)
-    SRC_DIR="${BACKUP_SOURCE_DIR:-}"
-    if [[ -z "$SRC_DIR" || ! -d "$SRC_DIR" ]]; then
-      echo "BLOCKED: defina BACKUP_SOURCE_DIR com o diretório exportado (ex.: exportação Firestore/Auth)." >&2
+    SRC_DB="${BACKUP_SOURCE_DIR:-}"
+    SRC_STORAGE="${STORAGE_SOURCE_DIR:-}"
+    if [[ -z "$SRC_DB" && -z "$SRC_STORAGE" ]]; then
+      echo "BLOCKED: defina BACKUP_SOURCE_DIR (banco Firestore/Auth) e/ou STORAGE_SOURCE_DIR (volume Contabo /data/storage)." >&2
       exit 2
     fi
+    if [[ -n "$SRC_DB" && ! -d "$SRC_DB" ]]; then
+      echo "BLOCKED: BACKUP_SOURCE_DIR inexistente: $SRC_DB" >&2
+      exit 2
+    fi
+    if [[ -n "$SRC_STORAGE" && ! -d "$SRC_STORAGE" ]]; then
+      echo "BLOCKED: STORAGE_SOURCE_DIR inexistente: $SRC_STORAGE" >&2
+      exit 2
+    fi
+
     mkdir -p "$TARGET_DIR"
     STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
     ARCHIVE="${TARGET_DIR}/carajas360_${PROJECT_ID}_${STAMP}.tar.gz"
-    tar -czf "$ARCHIVE" -C "$SRC_DIR" .
+
+    if [[ -n "$SRC_DB" && -z "$SRC_STORAGE" ]]; then
+      # Modo compatível legado: apenas diretório de banco
+      tar -czf "$ARCHIVE" -C "$SRC_DB" .
+    else
+      # Modo Contabo completo: banco (opcional) + volume de storage persistente + manifest.json
+      STAGE="$(mktemp -d)"
+      trap 'rm -rf "$STAGE"' EXIT
+      HAS_DB=false
+      HAS_STORAGE=false
+      if [[ -n "$SRC_DB" ]]; then
+        mkdir -p "$STAGE/firestore"
+        cp -a "$SRC_DB/." "$STAGE/firestore/"
+        HAS_DB=true
+      fi
+      if [[ -n "$SRC_STORAGE" ]]; then
+        mkdir -p "$STAGE/storage"
+        cp -a "$SRC_STORAGE/." "$STAGE/storage/"
+        HAS_STORAGE=true
+      fi
+      cat > "$STAGE/manifest.json" <<EOF
+{
+  "projectId": "${PROJECT_ID}",
+  "timestampUtc": "${STAMP}",
+  "includesFirestoreExport": ${HAS_DB},
+  "includesContaboStorage": ${HAS_STORAGE},
+  "blazeRequired": false
+}
+EOF
+      tar -czf "$ARCHIVE" -C "$STAGE" .
+    fi
+
     sha256sum "$ARCHIVE" > "${ARCHIVE}.sha256"
     echo "PASS: backup criado em ${ARCHIVE}"
     cat "${ARCHIVE}.sha256"
@@ -56,6 +102,11 @@ case "$ACTION" in
     sha256sum -c "${TARGET_DIR}.sha256"
     mkdir -p "$DEST_DIR"
     tar -xzf "$TARGET_DIR" -C "$DEST_DIR"
+    if [[ -n "${RESTORE_STORAGE_DEST_DIR:-}" && -d "${DEST_DIR}/storage" ]]; then
+      mkdir -p "${RESTORE_STORAGE_DEST_DIR}"
+      cp -a "${DEST_DIR}/storage/." "${RESTORE_STORAGE_DEST_DIR}/"
+      echo "PASS: volume Contabo restaurado em ${RESTORE_STORAGE_DEST_DIR}"
+    fi
     echo "PASS: backup restaurado e verificado em ${DEST_DIR}"
     ;;
   *)

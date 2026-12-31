@@ -102,9 +102,13 @@ abstract final class FirebaseBootstrap {
 
     await FirebaseAuth.instance.useAuthEmulator(host, 9099);
     FirebaseFirestore.instance.useFirestoreEmulator(host, 8080);
-    await FirebaseStorage.instance.useStorageEmulator(host, 9199);
-    FirebaseFunctions.instanceFor(region: 'us-central1')
-        .useFunctionsEmulator(host, 5001);
+    if (!RuntimeConfig.useSelfHostedStorage) {
+      await FirebaseStorage.instance.useStorageEmulator(host, 9199);
+    }
+    if (!RuntimeConfig.useSelfHostedBackend) {
+      FirebaseFunctions.instanceFor(region: 'us-central1')
+          .useFunctionsEmulator(host, 5001);
+    }
 
     try {
       await FirebaseFirestore.instance.disableNetwork();
@@ -114,6 +118,6 @@ abstract final class FirebaseBootstrap {
     }
 
     debugPrint(
-        'Firebase emuladores: Auth/Firestore/Storage em $host (9099/8080/9199)');
+        'Firebase emuladores: Auth/Firestore em $host (9099/8080) · backend=${RuntimeConfig.useSelfHostedBackend ? "contabo" : "functions-emulator"}');
   }
 }
